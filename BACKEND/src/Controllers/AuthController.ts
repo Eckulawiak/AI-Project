@@ -1,12 +1,6 @@
 import { type Request, type Response } from "express";
 import { supabase } from "../Database/supabaseClient.js";
-import {
-  findFacultyByEmail,
-  findStudentByEmail,
-  getEmailVerification,
-  updateEmailVerification,
-  type AccountKind,
-} from "../Models/UserModel.js";
+import { findFacultyByEmail, findStudentByEmail } from "../Models/UserModel.js";
 import {
   verifyPassword,
   hashPassword,
@@ -16,6 +10,13 @@ import { signToken } from "../Utils/jwt.js";
 import { getMajors } from "../Models/MajorsModel.js";
 import { findMajorByName } from "../Models/MajorModel.js";
 import nodemailer from "nodemailer";
+import {
+  startPendingSignup,
+  resendPendingCode,
+  checkPendingCode,
+  cancelPendingSignup,
+  generateCode,
+} from "../Utils/pendingSignups.js";
 
 // --- 0. SHARED HELPERS ---
 
@@ -25,28 +26,6 @@ function toQuEmail(email: string): string {
     ? trimmed
     : `${trimmed}@quinnipiac.edu`;
 }
-
-const CODE_TTL_MS = 15 * 60 * 1000;
-
-function codeExpiry(): string {
-  return new Date(Date.now() + CODE_TTL_MS).toISOString();
-}
-
-// Accounts made before email verification existed, or while the migration
-// hasn't run, count as verified so they can still sign in.
-async function isEmailVerified(
-  kind: AccountKind,
-  id: number | string,
-): Promise<boolean> {
-  const v = await getEmailVerification(kind, id);
-  return v === null || v.email_verified !== false;
-}
-
-const EMAIL_NOT_VERIFIED = {
-  error:
-    "Please verify your email before signing in. We can send you a new code.",
-  code: "EMAIL_NOT_VERIFIED",
-};
 
 // --- 1. LOGIN & LOGOUT ---
 
@@ -64,9 +43,6 @@ export const login = async (req: Request, res: Response) => {
   // Check Student table
   const student = await findStudentByEmail(fullEmail);
   if (student && (await verifyPassword(password, student.password))) {
-    if (!(await isEmailVerified("student", student.student_id)))
-      return res.status(403).json(EMAIL_NOT_VERIFIED);
-
     const token = signToken({
       userId: student.student_id,
       userType: "Student",
@@ -90,9 +66,6 @@ export const login = async (req: Request, res: Response) => {
   // Check Faculty table
   const faculty = await findFacultyByEmail(fullEmail);
   if (faculty && (await verifyPassword(password, faculty.password))) {
-    if (!(await isEmailVerified("faculty", faculty.faculty_id)))
-      return res.status(403).json(EMAIL_NOT_VERIFIED);
-
     const userTypeStr =
       faculty.type === true ? "Administrator" : "Faculty/Administrator";
     const token = signToken({
@@ -147,11 +120,18 @@ export const fetchMajors = async (_req: Request, res: Response) => {
   }
 };
 
-// Sign-up creates the account unverified and emails a 6-digit code, the
-// same way Forgot Password does. The user gets a session only after
-// POST /verify-email. Signing up again with an email that is still
-// unverified replaces the details and sends a fresh code, so an abandoned
-// sign-up never locks the address.
+// Sign-up mirrors Forgot Password: POST /register checks the details and
+// emails a 6-digit code, and the account is only written to the database
+// once POST /verify-email gets the right code. Until then the sign-up is
+// held in server memory (Utils/pendingSignups.ts), so no unverified account
+// ever exists and no schema change is needed.
+
+async function emailTaken(fullEmail: string): Promise<boolean> {
+  return Boolean(
+    (await findStudentByEmail(fullEmail)) ?? (await findFacultyByEmail(fullEmail)),
+  );
+}
+
 export const register = async (req: Request, res: Response) => {
   const { userType, firstName, lastName, email, major, password } = req.body;
 
@@ -162,90 +142,51 @@ export const register = async (req: Request, res: Response) => {
   const passwordError = validatePassword(password);
   if (passwordError) return res.status(400).json({ error: passwordError });
 
+  // Admin self-signup is for dev/testing only and must be switched on
+  // explicitly with ALLOW_ADMIN_SIGNUP=true.
+  const isStudent = userType === "Student";
+  const isAdmin = userType === "Administrator";
+  if (isAdmin && process.env.ALLOW_ADMIN_SIGNUP !== "true") {
+    return res.status(403).json({ error: "Administrator sign-up is disabled" });
+  }
+
   const fullEmail = toQuEmail(email);
+  if (await emailTaken(fullEmail))
+    return res
+      .status(409)
+      .json({ error: "An account with this email already exists" });
+
   const hashedPassword = await hashPassword(password);
-  const code = generateCode();
-  const pending = {
-    email_verified: false,
-    verification_code: code,
-    verification_code_expiry: codeExpiry(),
-  };
-  const alreadyExists = () =>
-    res.status(409).json({ error: "An account with this email already exists" });
-
-  if (userType === "Student") {
-    const { data: existing } = await supabase
-      .from("student")
-      .select("student_id")
-      .eq("student_qu_email", fullEmail)
-      .maybeSingle();
-
+  let code: string | null;
+  if (isStudent) {
     const majorRow = major ? await findMajorByName(major) : null;
-    const details = {
+    code = startPendingSignup(fullEmail, "student", {
+      student_qu_email: fullEmail,
       password: hashedPassword,
       firstname: firstName,
       lastname: lastName,
       major: major,
       major_id: majorRow?.id ?? null,
-    };
-
-    if (existing) {
-      if (await isEmailVerified("student", existing.student_id))
-        return alreadyExists();
-      const { error } = await supabase
-        .from("student")
-        .update({ ...details, ...pending })
-        .eq("student_id", existing.student_id);
-      if (error) return res.status(500).json({ error: error.message });
-    } else {
-      const { error } = await supabase
-        .from("student")
-        .insert({ student_qu_email: fullEmail, ...details, ...pending });
-      if (error) return res.status(500).json({ error: error.message });
-    }
+    });
   } else {
-    // Admin self-signup is for dev/testing only and must be switched on
-    // explicitly with ALLOW_ADMIN_SIGNUP=true.
-    const isAdmin = userType === "Administrator";
-    if (isAdmin && process.env.ALLOW_ADMIN_SIGNUP !== "true") {
-      return res
-        .status(403)
-        .json({ error: "Administrator sign-up is disabled" });
-    }
-
-    const { data: existing } = await supabase
-      .from("faculty_admin")
-      .select("faculty_id")
-      .eq("faculty_qu_email", fullEmail)
-      .maybeSingle();
-
-    const details = {
+    code = startPendingSignup(fullEmail, "faculty", {
+      faculty_qu_email: fullEmail,
       password: hashedPassword,
       firstname: firstName,
       lastname: lastName,
       type: isAdmin,
-    };
-
-    if (existing) {
-      if (await isEmailVerified("faculty", existing.faculty_id))
-        return alreadyExists();
-      const { error } = await supabase
-        .from("faculty_admin")
-        .update({ ...details, ...pending })
-        .eq("faculty_id", existing.faculty_id);
-      if (error) return res.status(500).json({ error: error.message });
-    } else {
-      const { error } = await supabase
-        .from("faculty_admin")
-        .insert({ faculty_qu_email: fullEmail, ...details, ...pending });
-      if (error) return res.status(500).json({ error: error.message });
-    }
+    });
   }
+  if (!code)
+    return res
+      .status(503)
+      .json({ error: "Sign-up is busy right now. Please try again shortly." });
 
   try {
     await sendVerificationEmail(fullEmail, code);
   } catch (error) {
     console.error("Verification Email Error:", error);
+    cancelPendingSignup(fullEmail);
     return res.status(502).json({
       error:
         "We couldn't send your verification email. Please try again in a minute.",
@@ -255,76 +196,70 @@ export const register = async (req: Request, res: Response) => {
   return res.status(201).json({ pendingVerification: true, email: fullEmail });
 };
 
-// Finds the student or faculty/admin account for an email and builds the
-// session it would sign in with.
-async function findAccount(fullEmail: string) {
-  const student = await findStudentByEmail(fullEmail);
-  if (student) {
-    return {
-      kind: "student" as AccountKind,
-      id: student.student_id,
-      session: () => ({
-        token: signToken({
-          userId: student.student_id,
-          userType: "Student",
-          userEmail: student.student_qu_email,
-        }),
-        userType: "Student",
-        userEmail: student.student_qu_email,
-      }),
-    };
-  }
-  const faculty = await findFacultyByEmail(fullEmail);
-  if (faculty) {
-    const userType =
-      faculty.type === true ? "Administrator" : "Faculty/Administrator";
-    return {
-      kind: "faculty" as AccountKind,
-      id: faculty.faculty_id,
-      session: () => ({
-        token: signToken({
-          userId: faculty.faculty_id,
-          userType,
-          userEmail: faculty.faculty_qu_email,
-        }),
-        userType,
-        userEmail: faculty.faculty_qu_email,
-      }),
-    };
-  }
-  return null;
-}
-
 export const verifyEmail = async (req: Request, res: Response) => {
   try {
     const { email, code } = req.body;
     if (!email || !code)
       return res.status(400).json({ error: "Email and code are required" });
 
-    const account = await findAccount(toQuEmail(email));
-    if (!account) return res.status(400).json({ error: "Invalid request" });
+    const fullEmail = toQuEmail(email);
+    const result = checkPendingCode(fullEmail, code);
+    if (!result.ok) {
+      const errors = {
+        none: "No sign-up is waiting for this email. Please create your account again.",
+        expired: "Code has expired. Please create your account again.",
+        wrong: "Invalid or expired code",
+        locked: "Too many wrong codes. Please create your account again.",
+      };
+      return res.status(400).json({ error: errors[result.reason] });
+    }
 
-    const v = await getEmailVerification(account.kind, account.id);
-    if (!v || v.email_verified)
+    // Someone may have finished signing up with this email meanwhile
+    if (await emailTaken(fullEmail))
       return res
-        .status(400)
-        .json({ error: "This email is already verified. Please sign in." });
+        .status(409)
+        .json({ error: "An account with this email already exists" });
 
-    if (!v.verification_code || v.verification_code !== String(code).trim())
-      return res.status(400).json({ error: "Invalid or expired code" });
-    if (
-      !v.verification_code_expiry ||
-      new Date(v.verification_code_expiry) < new Date()
-    )
-      return res.status(400).json({ error: "Code has expired" });
+    const { kind, row } = result.signup;
+    if (kind === "student") {
+      const { data, error } = await supabase
+        .from("student")
+        .insert(row)
+        .select()
+        .single();
+      if (error) return res.status(500).json({ error: error.message });
+      const token = signToken({
+        userId: data.student_id,
+        userType: "Student",
+        userEmail: data.student_qu_email,
+      });
+      return res.status(201).json({
+        token,
+        userId: data.student_id,
+        userType: "Student",
+        userEmail: data.student_qu_email,
+      });
+    }
 
-    await updateEmailVerification(account.kind, account.id, {
-      email_verified: true,
-      verification_code: null,
-      verification_code_expiry: null,
+    const { data, error } = await supabase
+      .from("faculty_admin")
+      .insert(row)
+      .select()
+      .single();
+    if (error) return res.status(500).json({ error: error.message });
+    const sessionType =
+      data.type === true ? "Administrator" : "Faculty/Administrator";
+    const token = signToken({
+      userId: data.faculty_id,
+      userType: sessionType,
+      userEmail: data.faculty_qu_email,
     });
-
-    return res.json(account.session());
+    return res.status(201).json({
+      token,
+      userId: data.faculty_id,
+      userType: sessionType,
+      userEmail: data.faculty_qu_email,
+    });
   } catch (error) {
     console.error("Verify Email Error:", error);
     res.status(500).json({ error: "Failed to verify email" });
@@ -333,25 +268,15 @@ export const verifyEmail = async (req: Request, res: Response) => {
 
 export const resendVerification = async (req: Request, res: Response) => {
   const generic = {
-    message: "If that account still needs verifying, a new code was sent.",
+    message: "If a sign-up is waiting for that email, a new code was sent.",
   };
   try {
     const { email } = req.body;
     if (!email) return res.status(400).json({ error: "Email is required" });
 
     const fullEmail = toQuEmail(email);
-    const account = await findAccount(fullEmail);
-    if (!account) return res.json(generic);
-
-    const v = await getEmailVerification(account.kind, account.id);
-    if (!v || v.email_verified) return res.json(generic);
-
-    const code = generateCode();
-    await updateEmailVerification(account.kind, account.id, {
-      verification_code: code,
-      verification_code_expiry: codeExpiry(),
-    });
-    await sendVerificationEmail(fullEmail, code);
+    const code = resendPendingCode(fullEmail);
+    if (code) await sendVerificationEmail(fullEmail, code);
     res.json(generic);
   } catch (error) {
     console.error("Resend Verification Error:", error);
@@ -360,10 +285,6 @@ export const resendVerification = async (req: Request, res: Response) => {
 };
 
 // --- 3. EMAILED CODES (password reset + email verification) ---
-
-function generateCode(): string {
-  return Math.floor(100000 + Math.random() * 900000).toString();
-}
 
 async function sendCodeEmail(
   toEmail: string,

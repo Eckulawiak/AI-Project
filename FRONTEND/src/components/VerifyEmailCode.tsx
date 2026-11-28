@@ -1,18 +1,15 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import type { Session } from "../Session";
 
 // The "enter your 6-digit code" step of sign-up. Same look and behaviour as
 // the code step of Forgot Password, but it calls /verify-email and
-// /resend-verification. Used by Create Account (right after sign-up) and by
-// Log In (when an unverified account tries to sign in).
+// /resend-verification. The account is only created once the code is right.
 
 interface VerifyEmailCodeProps {
   /** Full QU email address the code was sent to. */
   email: string;
   /** Message shown above the code box (e.g. "We sent you a code"). */
   initialMessage?: string;
-  /** Ask the server for a fresh code as soon as this step opens. */
-  sendOnMount?: boolean;
   onVerified: (session: Session) => void;
   onCancel: () => void;
   /** Optional link back to the previous step. */
@@ -24,7 +21,6 @@ const API = import.meta.env.VITE_API_BASE_URL;
 const VerifyEmailCode: React.FC<VerifyEmailCodeProps> = ({
   email,
   initialMessage = "",
-  sendOnMount = false,
   onVerified,
   onCancel,
   onBack,
@@ -34,7 +30,6 @@ const VerifyEmailCode: React.FC<VerifyEmailCodeProps> = ({
   const [resending, setResending] = useState(false);
   const [error, setError] = useState("");
   const [successMessage, setSuccessMessage] = useState(initialMessage);
-  const sentOnMount = useRef(false);
 
   const handleResend = async () => {
     setError("");
@@ -57,14 +52,6 @@ const VerifyEmailCode: React.FC<VerifyEmailCodeProps> = ({
       setResending(false);
     }
   };
-
-  useEffect(() => {
-    if (sendOnMount && !sentOnMount.current) {
-      sentOnMount.current = true;
-      handleResend();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sendOnMount]);
 
   const handleVerify = async () => {
     if (code.trim().length !== 6)
