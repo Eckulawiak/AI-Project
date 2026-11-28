@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { saveSession } from "./Session";
+import { validatePassword } from "./passwordRules";
+import PasswordRequirements from "./components/PasswordRequirements";
 
 interface ForgotPasswordModalProps {
   showModal: boolean;
@@ -98,8 +100,8 @@ const ForgotPasswordModal: React.FC<ForgotPasswordModalProps> = ({
       return setError("Please fill in both password fields.");
     if (newPassword !== confirmPassword)
       return setError("Passwords do not match.");
-    if (newPassword.length < 6)
-      return setError("Password must be at least 6 characters.");
+    const passwordError = validatePassword(newPassword);
+    if (passwordError) return setError(passwordError);
     setError("");
     setLoading(true);
     try {
@@ -284,8 +286,10 @@ const ForgotPasswordModal: React.FC<ForgotPasswordModalProps> = ({
                     placeholder="New Password"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
+                    autoComplete="new-password"
                     autoFocus
                   />
+                  <PasswordRequirements password={newPassword} />
                 </div>
                 <div className="mb-3">
                   <input

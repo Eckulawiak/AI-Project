@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { loadSession, clearSession } from "./Session";
+import { validatePassword } from "./passwordRules";
+import PasswordRequirements from "./components/PasswordRequirements";
 
 type UserType = "Student" | "Faculty/Administrator";
 
@@ -107,6 +109,10 @@ const EditAccountModal: React.FC<EditAccountModalProps> = ({
     setSaving(true);
 
     try {
+      if (password) {
+        const passwordError = validatePassword(password);
+        if (passwordError) throw new Error(passwordError);
+      }
       if (password && password !== confirmPassword) {
         throw new Error("Passwords do not match");
       }
@@ -225,7 +231,9 @@ const EditAccountModal: React.FC<EditAccountModalProps> = ({
                     className="form-control"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="new-password"
                   />
+                  {password && <PasswordRequirements password={password} />}
                 </div>
 
                 <div className="mb-3">

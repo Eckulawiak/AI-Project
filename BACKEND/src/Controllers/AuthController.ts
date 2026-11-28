@@ -1,11 +1,31 @@
 import { type Request, type Response } from "express";
 import { supabase } from "../Database/supabaseClient.js";
 import { findFacultyByEmail, findStudentByEmail } from "../Models/UserModel.js";
-import { verifyPassword, hashPassword } from "../Utils/password.js";
+import {
+  verifyPassword,
+  hashPassword,
+  validatePassword,
+} from "../Utils/password.js";
 import { signToken } from "../Utils/jwt.js";
 import { getMajors } from "../Models/MajorsModel.js";
 import { findMajorByName } from "../Models/MajorModel.js";
 import nodemailer from "nodemailer";
+import {
+  startPendingSignup,
+  resendPendingCode,
+  checkPendingCode,
+  cancelPendingSignup,
+  generateCode,
+} from "../Utils/pendingSignups.js";
+
+// --- 0. SHARED HELPERS ---
+
+function toQuEmail(email: string): string {
+  const trimmed = String(email).trim();
+  return trimmed.endsWith("@quinnipiac.edu")
+    ? trimmed
+    : `${trimmed}@quinnipiac.edu`;
+}
 
 // --- 1. LOGIN & LOGOUT ---
 
@@ -100,6 +120,18 @@ export const fetchMajors = async (_req: Request, res: Response) => {
   }
 };
 
+// Sign-up mirrors Forgot Password: POST /register checks the details and
+// emails a 6-digit code, and the account is only written to the database
+// once POST /verify-email gets the right code. Until then the sign-up is
+// held in server memory (Utils/pendingSignups.ts), so no unverified account
+// ever exists and no schema change is needed.
+
+async function emailTaken(fullEmail: string): Promise<boolean> {
+  return Boolean(
+    (await findStudentByEmail(fullEmail)) ?? (await findFacultyByEmail(fullEmail)),
+  );
+}
+
 export const register = async (req: Request, res: Response) => {
   const { userType, firstName, lastName, email, major, password } = req.body;
 
@@ -107,85 +139,116 @@ export const register = async (req: Request, res: Response) => {
     return res.status(400).json({ error: "Missing required fields" });
   }
 
-  const fullEmail = `${email}@quinnipiac.edu`;
+  const passwordError = validatePassword(password);
+  if (passwordError) return res.status(400).json({ error: passwordError });
+
+  // Admin self-signup is for dev/testing only and must be switched on
+  // explicitly with ALLOW_ADMIN_SIGNUP=true.
+  const isStudent = userType === "Student";
+  const isAdmin = userType === "Administrator";
+  if (isAdmin && process.env.ALLOW_ADMIN_SIGNUP !== "true") {
+    return res.status(403).json({ error: "Administrator sign-up is disabled" });
+  }
+
+  const fullEmail = toQuEmail(email);
+  if (await emailTaken(fullEmail))
+    return res
+      .status(409)
+      .json({ error: "An account with this email already exists" });
+
   const hashedPassword = await hashPassword(password);
-
-  if (userType === "Student") {
-    const { data: existing } = await supabase
-      .from("student")
-      .select("student_id")
-      .eq("student_qu_email", fullEmail)
-      .single();
-
-    if (existing)
-      return res
-        .status(409)
-        .json({ error: "An account with this email already exists" });
-
+  let code: string | null;
+  if (isStudent) {
     const majorRow = major ? await findMajorByName(major) : null;
-
-    const { data, error } = await supabase
-      .from("student")
-      .insert({
-        student_qu_email: fullEmail,
-        password: hashedPassword,
-        firstname: firstName,
-        lastname: lastName,
-        major: major,
-        major_id: majorRow?.id ?? null,
-      })
-      .select()
-      .single();
-
-    if (error) return res.status(500).json({ error: error.message });
-
-    const token = signToken({
-      userId: data.student_id,
-      userType: "Student",
-      userEmail: data.student_qu_email,
-    });
-    return res.status(201).json({
-      token,
-      userId: data.student_id,
-      userType: "Student",
-      userEmail: data.student_qu_email,
+    code = startPendingSignup(fullEmail, "student", {
+      student_qu_email: fullEmail,
+      password: hashedPassword,
+      firstname: firstName,
+      lastname: lastName,
+      major: major,
+      major_id: majorRow?.id ?? null,
     });
   } else {
-    // Admin self-signup is for dev/testing only and must be switched on
-    // explicitly with ALLOW_ADMIN_SIGNUP=true.
-    const isAdmin = userType === "Administrator";
-    if (isAdmin && process.env.ALLOW_ADMIN_SIGNUP !== "true") {
-      return res
-        .status(403)
-        .json({ error: "Administrator sign-up is disabled" });
+    code = startPendingSignup(fullEmail, "faculty", {
+      faculty_qu_email: fullEmail,
+      password: hashedPassword,
+      firstname: firstName,
+      lastname: lastName,
+      type: isAdmin,
+    });
+  }
+  if (!code)
+    return res
+      .status(503)
+      .json({ error: "Sign-up is busy right now. Please try again shortly." });
+
+  try {
+    await sendVerificationEmail(fullEmail, code);
+  } catch (error) {
+    console.error("Verification Email Error:", error);
+    cancelPendingSignup(fullEmail);
+    return res.status(502).json({
+      error:
+        "We couldn't send your verification email. Please try again in a minute.",
+    });
+  }
+
+  return res.status(201).json({ pendingVerification: true, email: fullEmail });
+};
+
+export const verifyEmail = async (req: Request, res: Response) => {
+  try {
+    const { email, code } = req.body;
+    if (!email || !code)
+      return res.status(400).json({ error: "Email and code are required" });
+
+    const fullEmail = toQuEmail(email);
+    const result = checkPendingCode(fullEmail, code);
+    if (!result.ok) {
+      const errors = {
+        none: "No sign-up is waiting for this email. Please create your account again.",
+        expired: "Code has expired. Please create your account again.",
+        wrong: "Invalid or expired code",
+        locked: "Too many wrong codes. Please create your account again.",
+      };
+      return res.status(400).json({ error: errors[result.reason] });
     }
-    const sessionType = isAdmin ? "Administrator" : "Faculty/Administrator";
 
-    const { data: existing } = await supabase
-      .from("faculty_admin")
-      .select("faculty_id")
-      .eq("faculty_qu_email", fullEmail)
-      .single();
-
-    if (existing)
+    // Someone may have finished signing up with this email meanwhile
+    if (await emailTaken(fullEmail))
       return res
         .status(409)
         .json({ error: "An account with this email already exists" });
 
+    const { kind, row } = result.signup;
+    if (kind === "student") {
+      const { data, error } = await supabase
+        .from("student")
+        .insert(row)
+        .select()
+        .single();
+      if (error) return res.status(500).json({ error: error.message });
+      const token = signToken({
+        userId: data.student_id,
+        userType: "Student",
+        userEmail: data.student_qu_email,
+      });
+      return res.status(201).json({
+        token,
+        userId: data.student_id,
+        userType: "Student",
+        userEmail: data.student_qu_email,
+      });
+    }
+
     const { data, error } = await supabase
       .from("faculty_admin")
-      .insert({
-        faculty_qu_email: fullEmail,
-        password: hashedPassword,
-        firstname: firstName,
-        lastname: lastName,
-        type: isAdmin,
-      })
+      .insert(row)
       .select()
       .single();
-
     if (error) return res.status(500).json({ error: error.message });
-
+    const sessionType =
+      data.type === true ? "Administrator" : "Faculty/Administrator";
     const token = signToken({
       userId: data.faculty_id,
       userType: sessionType,
@@ -197,16 +260,37 @@ export const register = async (req: Request, res: Response) => {
       userType: sessionType,
       userEmail: data.faculty_qu_email,
     });
+  } catch (error) {
+    console.error("Verify Email Error:", error);
+    res.status(500).json({ error: "Failed to verify email" });
   }
 };
 
-// --- 3. PASSWORD RESET ---
+export const resendVerification = async (req: Request, res: Response) => {
+  const generic = {
+    message: "If a sign-up is waiting for that email, a new code was sent.",
+  };
+  try {
+    const { email } = req.body;
+    if (!email) return res.status(400).json({ error: "Email is required" });
 
-function generateCode(): string {
-  return Math.floor(100000 + Math.random() * 900000).toString();
-}
+    const fullEmail = toQuEmail(email);
+    const code = resendPendingCode(fullEmail);
+    if (code) await sendVerificationEmail(fullEmail, code);
+    res.json(generic);
+  } catch (error) {
+    console.error("Resend Verification Error:", error);
+    res.status(500).json({ error: "Failed to send a new code" });
+  }
+};
 
-async function sendResetEmail(toEmail: string, code: string): Promise<void> {
+// --- 3. EMAILED CODES (password reset + email verification) ---
+
+async function sendCodeEmail(
+  toEmail: string,
+  code: string,
+  { subject, heading, intro, ignore }: Record<string, string>,
+): Promise<void> {
   const transporter = nodemailer.createTransport({
     host: "smtp.gmail.com",
     port: 587,
@@ -223,15 +307,36 @@ async function sendResetEmail(toEmail: string, code: string): Promise<void> {
   await transporter.sendMail({
     from: `"QU Career Services" <${process.env.GMAIL_USER}>`,
     to: toEmail,
-    subject: "Your Password Reset Code",
+    subject,
     html: `
       <div style="font-family: sans-serif; max-width: 400px; margin: 0 auto;">
-        <h2>Password Reset</h2>
-        <p>Use the code below to reset your Quinnipiac account password. It expires in <strong>15 minutes</strong>.</p>
+        <h2>${heading}</h2>
+        <p>${intro} It expires in <strong>15 minutes</strong>.</p>
         <div style="font-size: 2rem; font-weight: bold; letter-spacing: 5px; text-align: center; margin: 20px 0;">${code}</div>
-        <p>If you didn't request this, you can ignore this email.</p>
+        <p>${ignore}</p>
       </div>
     `,
+  });
+}
+
+function sendResetEmail(toEmail: string, code: string): Promise<void> {
+  return sendCodeEmail(toEmail, code, {
+    subject: "Your Password Reset Code",
+    heading: "Password Reset",
+    intro:
+      "Use the code below to reset your Quinnipiac account password.",
+    ignore: "If you didn't request this, you can ignore this email.",
+  });
+}
+
+function sendVerificationEmail(toEmail: string, code: string): Promise<void> {
+  return sendCodeEmail(toEmail, code, {
+    subject: "Verify Your Email",
+    heading: "Verify Your Email",
+    intro:
+      "Use the code below to finish creating your QU Career Services account.",
+    ignore:
+      "If you didn't try to create an account, you can ignore this email.",
   });
 }
 
@@ -313,6 +418,9 @@ export const resetPassword = async (req: Request, res: Response) => {
     const { email, code, newPassword } = req.body;
     if (!email || !code || !newPassword)
       return res.status(400).json({ error: "All fields are required" });
+
+    const passwordError = validatePassword(newPassword);
+    if (passwordError) return res.status(400).json({ error: passwordError });
 
     const fullEmail = email.endsWith("@quinnipiac.edu")
       ? email
@@ -414,10 +522,9 @@ export const updateProfile = async (req: Request, res: Response) => {
         .status(400)
         .json({ error: "First and last name are required" });
     }
-    if (password && password.length < 6) {
-      return res
-        .status(400)
-        .json({ error: "Password must be at least 6 characters" });
+    if (password) {
+      const passwordError = validatePassword(password);
+      if (passwordError) return res.status(400).json({ error: passwordError });
     }
 
     const updatePayload: Record<string, any> = {

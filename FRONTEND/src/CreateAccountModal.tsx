@@ -1,8 +1,11 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useForm, type SubmitHandler } from "react-hook-form";
-import { saveSession } from "./Session";
+import { saveSession, type Session } from "./Session";
 import { useSchools } from "./hooks/useSchools";
+import { validatePassword } from "./passwordRules";
+import PasswordRequirements from "./components/PasswordRequirements";
+import VerifyEmailCode from "./components/VerifyEmailCode";
 
 interface CreateAccountModalProps {
   showModal: boolean;
@@ -36,6 +39,10 @@ const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
   const navigate = useNavigate();
   const [serverError, setServerError] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
+  // Sign-up mirrors Forgot Password: fill in details, then enter the
+  // 6-digit code emailed to the QU address.
+  const [step, setStep] = useState<"details" | "verify">("details");
+  const [pendingEmail, setPendingEmail] = useState("");
   const schools = useSchools();
 
   const {
@@ -94,22 +101,12 @@ const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
         throw new Error(err.error || "Failed to create account");
       }
 
-      const session = await res.json();
-
-      saveSession({
-        token: session.token,
-        userType: session.userType,
-        userEmail: session.userEmail,
-      });
-
-      handleClose();
-
-      if (session.userType === "Student") {
-        navigate("/studentdashboard");
-      } else if (session.userType === "Administrator") {
-        navigate("/adminDashboard");
+      const body = await res.json();
+      if (body.pendingVerification) {
+        setPendingEmail(body.email ?? `${data.email}@quinnipiac.edu`);
+        setStep("verify");
       } else {
-        navigate("/facultyAdmin");
+        finishLogin(body);
       }
     } catch (err: any) {
       setServerError(err.message || "Failed to create account");
@@ -118,9 +115,29 @@ const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
     }
   };
 
+  const finishLogin = (session: Session) => {
+    saveSession({
+      token: session.token,
+      userType: session.userType,
+      userEmail: session.userEmail,
+    });
+
+    handleClose();
+
+    if (session.userType === "Student") {
+      navigate("/studentdashboard");
+    } else if (session.userType === "Administrator") {
+      navigate("/adminDashboard");
+    } else {
+      navigate("/facultyAdmin");
+    }
+  };
+
   const handleClose = () => {
     reset();
     setServerError("");
+    setStep("details");
+    setPendingEmail("");
     onClose();
   };
 
@@ -137,14 +154,51 @@ const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-content">
-          <div className="modal-header">
+          <div className="modal-header border-0 pb-0">
+            <div>
+              <h5 className="modal-title fw-bold">
+                {step === "details" ? "Create Account" : "Verify Your Email"}
+              </h5>
+              <p className="text-muted small mb-0">
+                {step === "details"
+                  ? "We'll email a code to your Quinnipiac address to confirm it's you."
+                  : `We sent a 6-digit code to ${pendingEmail}. It expires in 15 minutes.`}
+              </p>
+            </div>
             <button
               type="button"
               className="btn-close"
               onClick={handleClose}
             ></button>
           </div>
-          <div className="modal-body">
+          <div className="modal-body pt-3">
+            {/* Step indicators (same style as Forgot Password) */}
+            <div className="d-flex gap-2 mb-4">
+              {(["details", "verify"] as const).map((s, i) => (
+                <div
+                  key={s}
+                  className="flex-grow-1 rounded"
+                  style={{
+                    height: 4,
+                    backgroundColor:
+                      step === s || (i === 0 && step === "verify")
+                        ? "#212529"
+                        : "#dee2e6",
+                    transition: "background-color 0.3s ease",
+                  }}
+                />
+              ))}
+            </div>
+
+            {step === "verify" ? (
+              <VerifyEmailCode
+                email={pendingEmail}
+                initialMessage="Account created. Check your inbox for your code."
+                onVerified={finishLogin}
+                onCancel={handleClose}
+                onBack={() => setStep("details")}
+              />
+            ) : (
             <form onSubmit={handleSubmit(onSubmit)}>
               <div className="mb-3">
                 <select className="form-select" {...register("userType")}>
@@ -267,12 +321,9 @@ const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
                   type="password"
                   className={`form-control ${errors.password ? "is-invalid" : ""}`}
                   placeholder="Password"
+                  autoComplete="new-password"
                   {...register("password", {
-                    required: "Password is required",
-                    minLength: {
-                      value: 6,
-                      message: "Password must be at least 6 characters",
-                    },
+                    validate: (val) => validatePassword(val) ?? true,
                   })}
                 />
                 {errors.password && (
@@ -280,6 +331,7 @@ const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
                     {errors.password.message}
                   </div>
                 )}
+                <PasswordRequirements password={password ?? ""} />
               </div>
 
               <div className="mb-3">
@@ -312,7 +364,7 @@ const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
                   className="btn btn-dark flex-grow-1"
                   disabled={loading}
                 >
-                  {loading ? "Creating Account..." : "Create Account"}
+                  {loading ? "Sending Code..." : "Create Account"}
                 </button>
                 <button
                   type="button"
@@ -323,6 +375,7 @@ const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
                 </button>
               </div>
             </form>
+            )}
           </div>
         </div>
       </div>
