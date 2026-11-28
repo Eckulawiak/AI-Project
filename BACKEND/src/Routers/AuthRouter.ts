@@ -5,6 +5,8 @@ import {
   logout,
   fetchMajors,
   register,
+  verifyEmail,
+  resendVerification,
   forgotPassword,
   verifyCode,
   resetPassword,
@@ -19,6 +21,8 @@ authRouter.post("/login", login);
 authRouter.post("/logout", logout);
 authRouter.get("/majors", fetchMajors);
 authRouter.post("/register", register);
+authRouter.post("/verify-email", verifyEmail);
+authRouter.post("/resend-verification", resendVerification);
 authRouter.post("/forgot-password", forgotPassword);
 authRouter.post("/verify-code", verifyCode);
 authRouter.post("/reset-password", resetPassword);
