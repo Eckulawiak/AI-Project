@@ -1,10 +1,11 @@
-// Resume bullet points as one block per course or project (REQ-RES-2,
+// Resume bullet points as one block per course, project or research (REQ-RES-2,
 // REQ-RES-5). New blocks are written in one AI request and split by their
 // headers; "Regenerate" on one block re-sends only that course or project.
 // One request at a time keeps free models under their rate limits.
 import { completeWithFallback, type AiFailure } from "../Utils/openRouter.js";
 import {
   buildResumePrompt,
+  entryLines,
   loadResumeInput,
   type ResumeInput,
   type ResumeRequest,
@@ -12,8 +13,8 @@ import {
 } from "./ResumeInputModel.js";
 
 export type ResumeBlock = {
-  key: string; // "course:12" or "project:3"
-  kind: "course" | "project";
+  key: string; // "course:12", "project:3" or "research:5"
+  kind: BlockKind;
   refId: number;
   heading: string;
   bullets: string[];
@@ -35,7 +36,16 @@ const failedMessage = (failures: AiFailure[]) =>
     ? BUSY
     : FAILED;
 
-export const blockKey = (kind: "course" | "project", id: number) => `${kind}:${id}`;
+export type BlockKind = "course" | "project" | "research";
+
+export const blockKey = (kind: BlockKind, id: number) => `${kind}:${id}`;
+
+const refIdOf = (section: ResumeSection) =>
+  section.kind === "course"
+    ? section.courseId
+    : section.kind === "project"
+      ? section.projectId
+      : section.researchId;
 
 function headingFor(section: ResumeSection) {
   return section.kind === "course"
@@ -55,12 +65,12 @@ export function buildBlockPrompt(input: ResumeInput, section: ResumeSection) {
     source = `A university course the student completed, ${c.label}, taught these skills:\n${c.skills
       .map((s) => `- ${s}`)
       .join("\n")}`;
-  } else {
+  } else if (section.kind === "project") {
     const p = input.projects.find((x) => x.label === section.label)!;
-    const lines = [`A project the student worked on: ${p.label}`];
-    if (p.description) lines.push(`Description: ${p.description}`);
-    if (p.skills.length > 0) lines.push(`Tools and skills used: ${p.skills.join(", ")}`);
-    source = lines.join("\n");
+    source = entryLines("A project the student worked on", p);
+  } else {
+    const r = (input.research ?? []).find((x) => x.label === section.label)!;
+    source = entryLines("Research the student did", r);
   }
 
   const goals = input.careerGoals;
@@ -82,7 +92,9 @@ Write ${section.kind === "course" ? "2 to 4" : "2 to 3"} resume bullet points fo
   }.
 
 Rules:
-- Start each bullet on its own line with "- " and a strong action verb.
+- Start each bullet on its own line with "- " and a strong action verb.${
+    section.kind !== "course" ? "\n- If results are given above, state them in at least one bullet." : ""
+  }
 - Use only what is given above. Never invent employers, numbers, results or experience.
 - Keep each bullet to one sentence.
 - Return only the bullet lines: no heading, no introduction, no markdown.
@@ -127,7 +139,7 @@ const header = (line: string) =>
   line
     .replace(/^#+\s*/, "")
     .replace(/\*\*|__/g, "")
-    .replace(/^(course|project)\s*:\s*/i, "")
+    .replace(/^(course|project|research)\s*:\s*/i, "")
     .replace(/:\s*$/, "")
     .trim()
     .toLowerCase();
@@ -159,9 +171,9 @@ export function splitSections(text: string, labels: string[]): Map<string, strin
 }
 
 const blockFor = (section: ResumeSection) => ({
-  key: blockKey(section.kind, section.kind === "course" ? section.courseId : section.projectId),
+  key: blockKey(section.kind, refIdOf(section)),
   kind: section.kind,
-  refId: section.kind === "course" ? section.courseId : section.projectId,
+  refId: refIdOf(section),
   heading: headingFor(section),
 });
 
@@ -212,7 +224,7 @@ async function generateMany(input: ResumeInput): Promise<ResumeBlock[]> {
   });
 }
 
-// One block per course and project picked, in the order picked. A course
+// One block per course, project and research picked, in the order picked. A course
 // with no mapped skills comes back with an error instead of bullets.
 export async function generateBlocks(
   studentId: number,

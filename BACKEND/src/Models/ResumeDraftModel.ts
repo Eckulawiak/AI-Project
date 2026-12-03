@@ -7,7 +7,7 @@ export type DraftBullet = { text: string; edited: boolean };
 
 export type DraftBlock = {
   key: string;
-  kind: "course" | "project";
+  kind: "course" | "project" | "research";
   refId: number;
   heading: string;
   bullets: DraftBullet[];
@@ -28,8 +28,12 @@ export function parseDraft(body: unknown): { blocks: DraftBlock[] } | { error: s
   for (const b of raw as any[]) {
     const kind = b?.kind;
     const refId = Number(b?.refId);
-    if ((kind !== "course" && kind !== "project") || !Number.isInteger(refId) || refId <= 0)
-      return { error: "Each section needs a course or project." };
+    if (
+      (kind !== "course" && kind !== "project" && kind !== "research") ||
+      !Number.isInteger(refId) ||
+      refId <= 0
+    )
+      return { error: "Each section needs a course, project or research." };
     const key = `${kind}:${refId}`;
     if (seen.has(key)) continue;
     seen.add(key);

@@ -10,7 +10,9 @@ process.env.SUPABASE_URL ??= "http://supabase.test";
 process.env.SUPABASE_API_KEY ??= "test-key";
 
 const ResumeBlocks = await import("./ResumeBlocksModel.js");
-const { buildBlockPrompt, parseBullets } = ResumeBlocks;
+const { buildBlockPrompt, parseBullets, splitSections } = ResumeBlocks;
+const { parseEntryInput } = await import("./ResumeEntriesModel.js");
+const { buildResumePrompt, parseResumeRequest } = await import("./ResumeInputModel.js");
 const { buildOpenRouterBody } = await import("../Utils/openRouter.js");
 
 const input = {
@@ -22,10 +24,19 @@ const input = {
       skills: ["React", "Supabase"],
     },
   ],
+  research: [
+    {
+      label: "Sleep and Study Habits",
+      description: "Surveyed students on sleep and study schedules",
+      results: "Presented a poster at the QU research symposium",
+      skills: ["Survey design", "R"],
+    },
+  ],
   careerGoals: ["Software Engineer"],
   sections: [
     { kind: "course" as const, label: "SER 491", courseId: 12, courseCode: "SER 491", courseName: "Capstone" },
     { kind: "project" as const, label: "Budget App", projectId: 3, title: "Budget App" },
+    { kind: "research" as const, label: "Sleep and Study Habits", researchId: 5, title: "Sleep and Study Habits" },
   ],
 };
 
@@ -44,6 +55,53 @@ test("a project block prompt sends only that project", () => {
   assert.ok(prompt.includes("Budget App"));
   assert.ok(prompt.includes("React, Supabase"));
   assert.ok(!prompt.includes("SER 491"));
+});
+
+test("a research block prompt sends only that research, with its results", () => {
+  const prompt = buildBlockPrompt(input, input.sections[2]!);
+  assert.ok(prompt.includes("Research the student did: Sleep and Study Habits"));
+  assert.ok(prompt.includes("Results: Presented a poster"));
+  assert.ok(prompt.includes("Survey design, R"));
+  assert.ok(prompt.includes("state them in at least one bullet"));
+  assert.ok(!prompt.includes("Budget App"));
+  assert.ok(!prompt.includes("SER 491"));
+});
+
+test("the full prompt lists research after projects", () => {
+  const prompt = buildResumePrompt(input);
+  assert.ok(prompt.includes("Project: Budget App"));
+  assert.ok(prompt.includes("Research: Sleep and Study Habits"));
+  assert.ok(prompt.indexOf("Project: Budget App") < prompt.indexOf("Research: Sleep"));
+});
+
+test("a reply with a research header is split into its own section", () => {
+  const found = splitSections(
+    "Research: Sleep and Study Habits:\n- Surveyed 200 students on sleep and study habits\nBudget App:\n- Built a budgeting app with React and Supabase",
+    ["Budget App", "Sleep and Study Habits"],
+  );
+  assert.equal(found.get("Sleep and Study Habits")?.length, 1);
+  assert.equal(found.get("Budget App")?.length, 1);
+});
+
+test("project and research input: results are optional text with a limit", () => {
+  const ok = parseEntryInput({ title: " Lab study ", results: "  Won best poster  " }, "research");
+  assert.ok("input" in ok);
+  assert.equal(ok.input.title, "Lab study");
+  assert.equal(ok.input.results, "Won best poster");
+  const blank = parseEntryInput({ title: "x", results: "   " }, "project");
+  assert.ok("input" in blank && blank.input.results === null);
+  assert.ok("error" in parseEntryInput({ title: "x", results: 5 }, "project"));
+  assert.ok("error" in parseEntryInput({ title: "x", results: "a".repeat(1001) }, "project"));
+  const noTitle = parseEntryInput({ title: "" }, "research");
+  assert.ok("error" in noTitle && noTitle.error === "Give your research a title.");
+});
+
+test("a request with only research is allowed", () => {
+  const parsed = parseResumeRequest({ researchIds: [5] });
+  assert.ok("request" in parsed);
+  assert.deepEqual(parsed.request.researchIds, [5]);
+  assert.ok("error" in parseResumeRequest({ courseIds: [], projectIds: [], researchIds: [] }));
+  assert.ok("error" in parseResumeRequest({ researchIds: ["abc"] }));
 });
 
 test("block prompts sent to OpenRouter carry no grades or identifiers", () => {

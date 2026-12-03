@@ -1,5 +1,5 @@
-// Saved projects on the Student Dashboard (REQ-RES-1). Students add a
-// project once, then click it to include it when generating.
+// Saved projects or research on the Resume page (REQ-RES-1). Students add
+// an entry once, then click it to include it when generating.
 import React, { useEffect, useState } from "react";
 import {
   PROJECT_LIMITS,
@@ -7,19 +7,89 @@ import {
   deleteProject,
   getProjects,
   updateProject,
+  type ProjectInput,
   type StudentProject,
 } from "../services/projectsApi";
+import {
+  createResearch,
+  deleteResearch,
+  getResearch,
+  updateResearch,
+} from "../services/researchApi";
 import "./ResumeInputs.css";
 
+export type EntryKind = "project" | "research";
+
 interface Props {
+  kind: EntryKind;
   selectedIds: Set<number>;
   onToggle: (id: number) => void;
   onAdded: (id: number) => void;
   onDeleted: (id: number) => void;
 }
 
-type Draft = { title: string; description: string; skills: string };
-const EMPTY: Draft = { title: "", description: "", skills: "" };
+// Everything that differs between the Projects and Research sections.
+const CONFIG = {
+  project: {
+    noun: "project",
+    plural: "projects",
+    heading: "Your Projects:",
+    hint: "Class, club, personal or work projects. Click a project to include it.",
+    titlePlaceholder: "e.g. Campus dining menu app",
+    descriptionLabel: "What did you do?",
+    descriptionPlaceholder: "A sentence or two about what you built and your role.",
+    resultsPlaceholder: "e.g. Used by 300 students in its first month; won 2nd place at QU Hacks",
+    skillsLabel: "Tools and skills used",
+    skillsPlaceholder: "e.g. React, Supabase, Teamwork",
+    api: {
+      list: getProjects,
+      create: createProject,
+      update: updateProject,
+      remove: deleteProject,
+    },
+  },
+  research: {
+    noun: "research",
+    plural: "research",
+    heading: "Your Research:",
+    hint: "Independent study, lab work, a thesis or faculty-led research. Click one to include it.",
+    titlePlaceholder: "e.g. Sleep and study habits of first-year students",
+    descriptionLabel: "What did you research?",
+    descriptionPlaceholder: "Your question, your role and the methods you used.",
+    resultsPlaceholder: "e.g. Found a 20% drop in GPA with under 6 hours of sleep; presented a poster",
+    skillsLabel: "Methods, tools and skills used",
+    skillsPlaceholder: "e.g. Survey design, R, Literature review",
+    api: {
+      list: getResearch,
+      create: createResearch,
+      update: updateResearch,
+      remove: deleteResearch,
+    },
+  },
+} satisfies Record<
+  EntryKind,
+  {
+    noun: string;
+    plural: string;
+    heading: string;
+    hint: string;
+    titlePlaceholder: string;
+    descriptionLabel: string;
+    descriptionPlaceholder: string;
+    resultsPlaceholder: string;
+    skillsLabel: string;
+    skillsPlaceholder: string;
+    api: {
+      list: () => Promise<StudentProject[]>;
+      create: (body: ProjectInput) => Promise<StudentProject>;
+      update: (id: number, body: ProjectInput) => Promise<StudentProject>;
+      remove: (id: number) => Promise<void>;
+    };
+  }
+>;
+
+type Draft = { title: string; description: string; results: string; skills: string };
+const EMPTY: Draft = { title: "", description: "", results: "", skills: "" };
 
 // Comma-separated skills, without blanks or case-insensitive repeats.
 const splitSkills = (text: string) => {
@@ -35,7 +105,9 @@ const splitSkills = (text: string) => {
     });
 };
 
-const ResumeProjects: React.FC<Props> = ({ selectedIds, onToggle, onAdded, onDeleted }) => {
+const ResumeEntries: React.FC<Props> = ({ kind, selectedIds, onToggle, onAdded, onDeleted }) => {
+  const cfg = CONFIG[kind];
+  const { api } = cfg;
   const [projects, setProjects] = useState<StudentProject[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   // null: form closed; "new": adding; a number: editing that project
@@ -45,13 +117,14 @@ const ResumeProjects: React.FC<Props> = ({ selectedIds, onToggle, onAdded, onDel
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    getProjects()
+    api
+      .list()
       .then((rows) => setProjects(Array.isArray(rows) ? rows : []))
       .catch((e: Error) => {
         setProjects([]);
-        setLoadError(e.message || "Couldn't load your projects.");
+        setLoadError(e.message || `Couldn't load your ${cfg.plural}.`);
       });
-  }, []);
+  }, [api, cfg.plural]);
 
   const openForm = (project?: StudentProject) => {
     setEditing(project ? project.id : "new");
@@ -60,6 +133,7 @@ const ResumeProjects: React.FC<Props> = ({ selectedIds, onToggle, onAdded, onDel
         ? {
             title: project.title,
             description: project.description ?? "",
+            results: project.results ?? "",
             skills: project.skills.join(", "),
           }
         : EMPTY,
@@ -73,9 +147,10 @@ const ResumeProjects: React.FC<Props> = ({ selectedIds, onToggle, onAdded, onDel
     setFormError(null);
   };
 
+  const addNoun = kind === "research" ? "research" : "a project";
   const skillList = splitSkills(draft.skills);
   const draftError = !draft.title.trim()
-    ? "Give your project a title."
+    ? `Give your ${cfg.noun} a title.`
     : skillList.length > PROJECT_LIMITS.maxSkills
       ? `List up to ${PROJECT_LIMITS.maxSkills} skills.`
       : skillList.some((s) => s.length > PROJECT_LIMITS.skill)
@@ -88,22 +163,23 @@ const ResumeProjects: React.FC<Props> = ({ selectedIds, onToggle, onAdded, onDel
     const body = {
       title: draft.title.trim(),
       description: draft.description.trim() || null,
+      results: draft.results.trim() || null,
       skills: skillList,
     };
     setSaving(true);
     setFormError(null);
     try {
       if (editing === "new") {
-        const created = await createProject(body);
+        const created = await api.create(body);
         setProjects((prev) => [...(prev ?? []), created]);
         onAdded(created.id);
       } else if (editing != null) {
-        const updated = await updateProject(editing, body);
+        const updated = await api.update(editing, body);
         setProjects((prev) => (prev ?? []).map((p) => (p.id === updated.id ? updated : p)));
       }
       closeForm();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Couldn't save your project.");
+      setFormError(err instanceof Error ? err.message : `Couldn't save your ${cfg.noun}.`);
     } finally {
       setSaving(false);
     }
@@ -112,24 +188,22 @@ const ResumeProjects: React.FC<Props> = ({ selectedIds, onToggle, onAdded, onDel
   const remove = async (project: StudentProject) => {
     if (!window.confirm(`Delete "${project.title}"? This can't be undone.`)) return;
     try {
-      await deleteProject(project.id);
+      await api.remove(project.id);
       setProjects((prev) => (prev ?? []).filter((p) => p.id !== project.id));
       onDeleted(project.id);
       if (editing === project.id) closeForm();
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Couldn't delete your project.");
+      setLoadError(err instanceof Error ? err.message : `Couldn't delete your ${cfg.noun}.`);
     }
   };
 
   return (
     <div className="card-row">
-      <span className="field-label">Your Projects:</span>
-      <p className="ri-hint">
-        Class, club, personal or work projects. Click a project to include it.
-      </p>
+      <span className="field-label">{cfg.heading}</span>
+      <p className="ri-hint">{cfg.hint}</p>
 
       {projects === null ? (
-        <p className="ri-hint">Loading your projects...</p>
+        <p className="ri-hint">Loading your {cfg.plural}...</p>
       ) : (
         <div className="class-grid">
           {projects.map((p) => {
@@ -174,7 +248,7 @@ const ResumeProjects: React.FC<Props> = ({ selectedIds, onToggle, onAdded, onDel
 
           {editing === null && (
             <button type="button" className="ri-add-box" onClick={() => openForm()}>
-              <i className="bi bi-plus-lg" aria-hidden="true" /> Add a project
+              <i className="bi bi-plus-lg" aria-hidden="true" /> Add {addNoun}
             </button>
           )}
         </div>
@@ -184,45 +258,63 @@ const ResumeProjects: React.FC<Props> = ({ selectedIds, onToggle, onAdded, onDel
 
       {editing !== null && (
         <form className="ri-form" onSubmit={save} noValidate>
-          <h3 className="ri-form-title">{editing === "new" ? "Add a project" : "Edit project"}</h3>
+          <h3 className="ri-form-title">
+            {editing === "new" ? `Add ${addNoun}` : `Edit ${cfg.noun}`}
+          </h3>
 
-          <label className="ri-label" htmlFor="project-title">
+          <label className="ri-label" htmlFor={`${kind}-title`}>
             Title
           </label>
           <input
-            id="project-title"
+            id={`${kind}-title`}
             className="ri-input"
             value={draft.title}
             maxLength={PROJECT_LIMITS.title}
-            placeholder="e.g. Campus dining menu app"
+            placeholder={cfg.titlePlaceholder}
             autoFocus
             onChange={(e) => setDraft({ ...draft, title: e.target.value })}
           />
 
-          <label className="ri-label" htmlFor="project-description">
-            What did you do? <span className="ri-optional">(optional)</span>
+          <label className="ri-label" htmlFor={`${kind}-description`}>
+            {cfg.descriptionLabel} <span className="ri-optional">(optional)</span>
           </label>
           <textarea
-            id="project-description"
+            id={`${kind}-description`}
             className="ri-input ri-textarea"
             value={draft.description}
             maxLength={PROJECT_LIMITS.description}
             rows={3}
-            placeholder="A sentence or two about what you built, your role and the result."
+            placeholder={cfg.descriptionPlaceholder}
             onChange={(e) => setDraft({ ...draft, description: e.target.value })}
           />
           <span className="ri-count">
             {draft.description.length}/{PROJECT_LIMITS.description}
           </span>
 
-          <label className="ri-label" htmlFor="project-skills">
-            Tools and skills used <span className="ri-optional">(comma separated)</span>
+          <label className="ri-label" htmlFor={`${kind}-results`}>
+            Results <span className="ri-optional">(optional)</span>
+          </label>
+          <textarea
+            id={`${kind}-results`}
+            className="ri-input ri-textarea"
+            value={draft.results}
+            maxLength={PROJECT_LIMITS.results}
+            rows={2}
+            placeholder={cfg.resultsPlaceholder}
+            onChange={(e) => setDraft({ ...draft, results: e.target.value })}
+          />
+          <span className="ri-count">
+            {draft.results.length}/{PROJECT_LIMITS.results}
+          </span>
+
+          <label className="ri-label" htmlFor={`${kind}-skills`}>
+            {cfg.skillsLabel} <span className="ri-optional">(comma separated)</span>
           </label>
           <input
-            id="project-skills"
+            id={`${kind}-skills`}
             className="ri-input"
             value={draft.skills}
-            placeholder="e.g. React, Supabase, Teamwork"
+            placeholder={cfg.skillsPlaceholder}
             onChange={(e) => setDraft({ ...draft, skills: e.target.value })}
           />
 
@@ -233,7 +325,7 @@ const ResumeProjects: React.FC<Props> = ({ selectedIds, onToggle, onAdded, onDel
               Cancel
             </button>
             <button type="submit" className="btn-generate ri-save" disabled={saving}>
-              {saving ? "Saving..." : editing === "new" ? "Add project" : "Save changes"}
+              {saving ? "Saving..." : editing === "new" ? `Add ${cfg.noun}` : "Save changes"}
             </button>
           </div>
         </form>
@@ -242,4 +334,4 @@ const ResumeProjects: React.FC<Props> = ({ selectedIds, onToggle, onAdded, onDel
   );
 };
 
-export default ResumeProjects;
+export default ResumeEntries;
