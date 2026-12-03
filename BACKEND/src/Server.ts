@@ -30,7 +30,14 @@ if (!process.env.SUPABASE_URL || !process.env.SUPABASE_API_KEY) {
   throw new Error("Missing Supabase environment variables");
 }
 
-app.use(cors({ origin: true, credentials: true }));
+app.use(
+  cors({
+    origin: true,
+    credentials: true,
+    // lets the website read the file name of a resume download
+    exposedHeaders: ["Content-Disposition"],
+  }),
+);
 app.use(express.json());
 
 // --- Public Routes ---

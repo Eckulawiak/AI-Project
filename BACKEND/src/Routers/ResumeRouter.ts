@@ -7,7 +7,14 @@ import {
   parseResumeRequest,
 } from "../Models/ResumeInputModel.js";
 import { generateBlocks } from "../Models/ResumeBlocksModel.js";
-import { getDraft, parseDraft, saveDraft } from "../Models/ResumeDraftModel.js";
+import {
+  ReviewError,
+  getDraft,
+  parseDraft,
+  saveDraft,
+  setReviewed,
+} from "../Models/ResumeDraftModel.js";
+import { EXPORT_TYPES, exportResume, type ExportFormat } from "../Models/ResumeExportModel.js";
 import { getCourseHistory, getStudentProfile } from "../Models/RoadmapModel.js";
 import { completeWithFallback } from "../Utils/openRouter.js";
 
@@ -112,6 +119,40 @@ router.put("/draft", async (req, res) => {
     res.json(await saveDraft(req.user!.userId, parsed.blocks));
   } catch (e) {
     res.status(500).json({ error: errorMessage(e) });
+  }
+});
+
+// PUT /resume/draft/review { reviewed: true | false } -> the student
+// confirms they've read and checked the saved resume (REQ-SAFE-3). Saving
+// a change afterwards clears it.
+router.put("/draft/review", async (req, res) => {
+  const reviewed = req.body?.reviewed;
+  if (typeof reviewed !== "boolean")
+    return res.status(400).json({ error: "reviewed must be true or false." });
+  try {
+    res.json(await setReviewed(req.user!.userId, reviewed));
+  } catch (e) {
+    if (e instanceof ReviewError) return res.status(e.status).json({ error: e.message });
+    res.status(500).json({ error: errorMessage(e) });
+  }
+});
+
+// GET /resume/export?format=pdf|docx -> the saved, reviewed resume as a
+// file download (REQ-RES-6). 409 with the reason if it isn't reviewed yet.
+router.get("/export", async (req, res) => {
+  const format = req.query.format;
+  if (format !== "pdf" && format !== "docx")
+    return res.status(400).json({ error: "format must be pdf or docx." });
+  try {
+    const result = await exportResume(req.user!.userId, format as ExportFormat);
+    if ("blocked" in result) return res.status(409).json({ error: result.blocked });
+    res.setHeader("Content-Type", EXPORT_TYPES[format as ExportFormat]);
+    res.setHeader("Content-Disposition", `attachment; filename="${result.fileName}"`);
+    res.setHeader("Cache-Control", "no-store");
+    res.send(result.file);
+  } catch (e) {
+    console.error("Resume export failed:", e);
+    res.status(500).json({ error: "Couldn't create the file. Try again." });
   }
 });
 

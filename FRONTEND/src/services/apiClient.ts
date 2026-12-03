@@ -51,3 +51,35 @@ export async function apiClient<T>(
 
   return JSON.parse(text) as T;
 }
+
+/**
+ * Download a file from the API (for example an exported resume) and save it
+ * in the browser. Errors come back as the server's message, like apiClient.
+ */
+export async function apiDownload(endpoint: string, fallbackName: string): Promise<void> {
+  const session = loadSession();
+  const headers = new Headers();
+  if (session?.token) headers.set("Authorization", `Bearer ${session.token}`);
+
+  const response = await fetch(`${API_BASE}${endpoint}`, { headers });
+  if (response.status === 401) {
+    await clearSession();
+    window.location.href = "/";
+    throw new Error("Session expired. Please log in again.");
+  }
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => null);
+    throw new Error(errorData?.error || `Download failed with status: ${response.status}`);
+  }
+
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const fileName = /filename="([^"]+)"/.exec(disposition)?.[1] || fallbackName;
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

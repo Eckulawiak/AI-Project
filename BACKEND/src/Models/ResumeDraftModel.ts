@@ -1,6 +1,10 @@
 // A student's saved resume draft (REQ-RES-4): the blocks of bullet points
 // as they last saved them, including their own edits. One draft per
 // student; saving replaces it.
+//
+// reviewed_at (REQ-SAFE-3): when the student confirmed they reviewed the
+// saved content. Export needs it (REQ-RES-6). Saving any change clears it,
+// so new or regenerated AI content is reviewed again before export.
 import { supabase } from "../Database/supabaseClient.js";
 
 export type DraftBullet = { text: string; edited: boolean };
@@ -13,7 +17,32 @@ export type DraftBlock = {
   bullets: DraftBullet[];
 };
 
-export type ResumeDraft = { blocks: DraftBlock[]; updatedAt: string | null };
+export type ResumeDraft = {
+  blocks: DraftBlock[];
+  updatedAt: string | null;
+  reviewedAt: string | null;
+};
+
+const COLUMNS = "blocks, updated_at, reviewed_at";
+
+const toDraft = (data: any): ResumeDraft => ({
+  blocks: Array.isArray(data?.blocks) ? (data.blocks as DraftBlock[]) : [],
+  updatedAt: (data?.updated_at as string | undefined) ?? null,
+  reviewedAt: (data?.reviewed_at as string | undefined) ?? null,
+});
+
+// Same sections, order, headings and bullets. Compared field by field:
+// Postgres jsonb doesn't keep the order of an object's keys.
+export const sameContent = (a: DraftBlock[], b: DraftBlock[]) => {
+  const flat = (blocks: DraftBlock[]) =>
+    JSON.stringify(
+      blocks.map((x) => [x.kind, x.refId, x.heading, x.bullets.map((y) => [y.text, y.edited])]),
+    );
+  return flat(a) === flat(b);
+};
+
+export const bulletCount = (blocks: DraftBlock[]) =>
+  blocks.reduce((n, b) => n + b.bullets.length, 0);
 
 export const DRAFT_LIMITS = { maxBlocks: 40, maxBullets: 8, bullet: 400, heading: 200 };
 
@@ -59,25 +88,52 @@ export function parseDraft(body: unknown): { blocks: DraftBlock[] } | { error: s
 export async function getDraft(studentId: number): Promise<ResumeDraft> {
   const { data, error } = await supabase
     .from("resume_drafts")
-    .select("blocks, updated_at")
+    .select(COLUMNS)
     .eq("student_id", studentId)
     .maybeSingle();
   if (error) throw new Error(error.message);
-  return {
-    blocks: Array.isArray(data?.blocks) ? (data!.blocks as DraftBlock[]) : [],
-    updatedAt: (data?.updated_at as string | undefined) ?? null,
-  };
+  return toDraft(data);
 }
 
+// Saving the same content keeps the review; any change clears it.
 export async function saveDraft(studentId: number, blocks: DraftBlock[]): Promise<ResumeDraft> {
+  const current = await getDraft(studentId);
+  const unchanged = sameContent(current.blocks, blocks);
   const { data, error } = await supabase
     .from("resume_drafts")
     .upsert(
-      { student_id: studentId, blocks, updated_at: new Date().toISOString() },
+      {
+        student_id: studentId,
+        blocks,
+        // nothing changed: keep the time, so the review still counts
+        updated_at: unchanged && current.updatedAt ? current.updatedAt : new Date().toISOString(),
+        reviewed_at: unchanged ? current.reviewedAt : null,
+      },
       { onConflict: "student_id" },
     )
-    .select("blocks, updated_at")
+    .select(COLUMNS)
     .single();
   if (error || !data) throw new Error(error?.message ?? "Could not save your resume");
-  return { blocks: data.blocks as DraftBlock[], updatedAt: data.updated_at as string };
+  return toDraft(data);
+}
+
+export class ReviewError extends Error {
+  status = 409;
+}
+
+// Mark the saved resume reviewed (or not). Only a saved resume with bullet
+// points can be reviewed: the review is of what is stored, not of what is
+// on screen.
+export async function setReviewed(studentId: number, reviewed: boolean): Promise<ResumeDraft> {
+  const current = await getDraft(studentId);
+  if (reviewed && bulletCount(current.blocks) === 0)
+    throw new ReviewError("Save a resume with bullet points before marking it reviewed.");
+  const { data, error } = await supabase
+    .from("resume_drafts")
+    .update({ reviewed_at: reviewed ? new Date().toISOString() : null })
+    .eq("student_id", studentId)
+    .select(COLUMNS)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? toDraft(data) : current;
 }
