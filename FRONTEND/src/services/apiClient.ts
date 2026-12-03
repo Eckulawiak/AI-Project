@@ -83,3 +83,26 @@ export async function apiDownload(endpoint: string, fallbackName: string): Promi
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/**
+ * Send a request that should still go out while the page is closing (for
+ * example a last autosave). Uses fetch's keepalive, which browsers limit
+ * to about 64 KB, so larger bodies are skipped. Nobody waits for the
+ * answer; failures are ignored.
+ */
+export function apiSendOnExit(endpoint: string, method: string, body: unknown): void {
+  const json = JSON.stringify(body);
+  if (json.length > 60_000) return;
+  const session = loadSession();
+  if (!session?.token) return;
+  try {
+    void fetch(`${API_BASE}${endpoint}`, {
+      method,
+      keepalive: true,
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.token}` },
+      body: json,
+    }).catch(() => {});
+  } catch {
+    // the page is going away; the on-device copy covers this
+  }
+}
