@@ -1,6 +1,7 @@
 // Resume page: pick classes, projects and research, generate bullet points
 // one block per course, project or research (REQ-RES-2), regenerate any single block
-// (REQ-RES-5), edit bullets inline and save the draft (REQ-RES-4).
+// (REQ-RES-5), edit bullets inline and save the draft (REQ-RES-4), then
+// review it and download it as PDF or Word (REQ-SAFE-3, REQ-RES-6).
 // Grades and personal identifiers are stripped on the server (REQ-RES-8).
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -12,11 +13,14 @@ import { apiClient } from "./services/apiClient";
 import { getProjects, type StudentProject } from "./services/projectsApi";
 import { getResearch } from "./services/researchApi";
 import {
+  downloadResume,
   generateBlocks,
   getDraft,
   getResumeOptions,
   saveDraft,
+  setReviewed,
   type BlockKind,
+  type ExportFormat,
   type DraftBlock,
   type GeneratedBlock,
 } from "./services/resumeApi";
@@ -67,6 +71,14 @@ const without = (s: Set<number>, id: number) => {
 const titlesById = (rows: StudentProject[]) =>
   Object.fromEntries(rows.map((p) => [p.id, p.title])) as Record<number, string>;
 const yearLabel = (y: string | null) => CLASS_YEARS.find((c) => c.id === y)?.label;
+
+// The resume's content as one string, to tell whether anything changed.
+// Field by field, not JSON.stringify of the blocks: the saved copy comes
+// back from Postgres (jsonb) with its keys in a different order.
+const contentKey = (blocks: DraftBlock[]) =>
+  JSON.stringify(
+    blocks.map((b) => [b.kind, b.refId, b.heading, b.bullets.map((x) => [x.text, x.edited])]),
+  );
 
 // What gets saved, and what "unsaved changes" compares against.
 const toDraft = (blocks: UiBlock[]): DraftBlock[] =>
@@ -147,11 +159,17 @@ const ResumePage: React.FC = () => {
 
   // the resume
   const [blocks, setBlocks] = useState<UiBlock[]>([]);
-  const [savedSnapshot, setSavedSnapshot] = useState("[]");
+  const [savedBlocks, setSavedBlocks] = useState<DraftBlock[]>([]);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [copied, setCopied] = useState(false);
+
+  // review and export (REQ-SAFE-3, REQ-RES-6)
+  const [reviewedAt, setReviewedAt] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  const [downloading, setDownloading] = useState<ExportFormat | null>(null);
+  const [exportError, setExportError] = useState("");
 
   // --- load: profile, completed courses, saved draft ---
   useEffect(() => {
@@ -172,8 +190,9 @@ const ResumePage: React.FC = () => {
             status: "ready" as const,
           })),
         );
-        setSavedSnapshot(JSON.stringify(draft.blocks));
+        setSavedBlocks(draft.blocks);
         setSavedAt(draft.updatedAt);
+        setReviewedAt(draft.reviewedAt ?? null);
       })
       .catch((e) => setSaveError(`Couldn't load your saved resume. ${errorText(e)}`));
 
@@ -359,7 +378,7 @@ const ResumePage: React.FC = () => {
 
   // --- save ---
   const draft = toDraft(blocks);
-  const dirty = JSON.stringify(draft) !== savedSnapshot;
+  const dirty = contentKey(draft) !== contentKey(savedBlocks);
 
   useEffect(() => {
     if (!dirty) return;
@@ -373,14 +392,60 @@ const ResumePage: React.FC = () => {
     setSaveError("");
     try {
       const saved = await saveDraft(draft);
-      setSavedSnapshot(JSON.stringify(saved.blocks));
+      setSavedBlocks(saved.blocks);
       setSavedAt(saved.updatedAt);
+      // the server clears the review when the content changed
+      setReviewedAt(saved.reviewedAt ?? null);
     } catch (e) {
       setSaveError(`Couldn't save your resume. ${errorText(e)}`);
     } finally {
       setSaving(false);
     }
   };
+
+  // --- review and export: always of the saved resume ---
+  const savedBullets = savedBlocks.reduce((n, b) => n + b.bullets.length, 0);
+  const reviewed = !!reviewedAt;
+  const canReview = savedBullets > 0 && !dirty && !saving && !anyLoading;
+  const canExport = reviewed && canReview;
+
+  const toggleReviewed = async (next: boolean) => {
+    const before = reviewedAt;
+    // tick the box right away; put it back if the server says no
+    setReviewedAt(next ? new Date().toISOString() : null);
+    setReviewing(true);
+    setExportError("");
+    try {
+      const d = await setReviewed(next, savedAt);
+      setReviewedAt(d.reviewedAt ?? null);
+    } catch (e) {
+      setReviewedAt(before);
+      setExportError(errorText(e));
+    } finally {
+      setReviewing(false);
+    }
+  };
+
+  const download = async (format: ExportFormat) => {
+    setDownloading(format);
+    setExportError("");
+    try {
+      await downloadResume(format);
+    } catch (e) {
+      setExportError(errorText(e));
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  const exportHint =
+    savedBullets === 0 && !dirty
+      ? "Write and save your bullet points to download your resume."
+      : dirty
+        ? "Save your changes, then review your resume to download it."
+        : !reviewed
+          ? "The AI wrote these bullet points. Read each one, fix anything that isn't accurate, then check the box to download."
+          : `Reviewed ${new Date(reviewedAt!).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. Downloads use your saved resume.`;
 
   const copyAll = async () => {
     const text = draft
@@ -595,6 +660,55 @@ const ResumePage: React.FC = () => {
                 <i className="bi bi-clipboard" aria-hidden="true" /> {copied ? "Copied" : "Copy all"}
               </button>
             </div>
+
+            {(blocks.length > 0 || savedBullets > 0) && (
+              <div
+                className={`rp-export${canExport ? " ready" : ""}`}
+                role="group"
+                aria-labelledby="rp-export-title"
+              >
+                <h3 id="rp-export-title" className="rp-export-title">
+                  <i className="bi bi-download" aria-hidden="true" /> Download your resume
+                </h3>
+                <label className={`rp-review${canReview ? "" : " disabled"}`}>
+                  <input
+                    type="checkbox"
+                    checked={reviewed && canReview}
+                    disabled={!canReview || reviewing}
+                    onChange={(e) => toggleReviewed(e.target.checked)}
+                  />
+                  <span>I've read every bullet point and checked that it's accurate.</span>
+                </label>
+                <p className="ri-hint rp-export-hint" role="status">
+                  {exportHint}
+                </p>
+                <div className="rp-export-btns">
+                  <button
+                    type="button"
+                    className="btn-export"
+                    disabled={!canExport || reviewing || downloading !== null}
+                    onClick={() => download("pdf")}
+                  >
+                    <i className="bi bi-file-earmark-pdf" aria-hidden="true" />{" "}
+                    {downloading === "pdf" ? "Preparing…" : "Download PDF"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-export"
+                    disabled={!canExport || reviewing || downloading !== null}
+                    onClick={() => download("docx")}
+                  >
+                    <i className="bi bi-file-earmark-word" aria-hidden="true" />{" "}
+                    {downloading === "docx" ? "Preparing…" : "Download Word"}
+                  </button>
+                </div>
+                {exportError && (
+                  <p className="rp-export-error" role="alert">
+                    <i className="bi bi-exclamation-circle" aria-hidden="true" /> {exportError}
+                  </p>
+                )}
+              </div>
+            )}
 
             {blocks.length === 0 && (
               <p className="placeholder-text rp-empty">

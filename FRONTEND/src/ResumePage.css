@@ -362,3 +362,75 @@
     display: none;
   }
 }
+
+/* Review and download (REQ-SAFE-3, REQ-RES-6) */
+.rp-export {
+  margin: 0 0 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid #e3e6ef;
+  border-radius: 12px;
+  background: #f9fafb;
+}
+
+.rp-export.ready {
+  border-color: #b7e1c3;
+  background: #f1faf4;
+}
+
+.rp-export-title {
+  margin: 0 0 0.5rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #131d43;
+}
+
+.rp-review {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+  color: #131d43;
+  cursor: pointer;
+}
+
+.rp-review input {
+  margin-top: 0.2rem;
+  width: 1rem;
+  height: 1rem;
+  accent-color: #131d43;
+  flex: none;
+}
+
+.rp-review.disabled {
+  color: #9ca3af;
+  cursor: not-allowed;
+}
+
+.rp-export-hint {
+  margin: 0.4rem 0 0.7rem;
+  padding: 0;
+}
+
+.rp-export-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.rp-export-btns .btn-export {
+  font-size: 0.85rem;
+  padding: 0.45rem 1rem;
+}
+
+.rp-export-btns .btn-export:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: #131d43;
+  color: #ffb718;
+}
+
+.rp-export-error {
+  margin: 0.6rem 0 0;
+  font-size: 0.85rem;
+  color: #b42318;
+}
