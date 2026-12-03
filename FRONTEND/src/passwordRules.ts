@@ -26,5 +26,5 @@ export function validatePassword(pw: string): string | null {
   if (new TextEncoder().encode(pw).length > PASSWORD_MAX_BYTES)
     return `Password must be at most ${PASSWORD_MAX_BYTES} characters`;
   if (PASSWORD_RULES.every((r) => r.ok(pw))) return null;
-  return "Password doesn't meet all the requirements below";
+  return "Password doesn't meet all the requirements";
 }

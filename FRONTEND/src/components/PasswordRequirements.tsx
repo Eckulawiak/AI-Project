@@ -1,11 +1,16 @@
 import React from "react";
 import { PASSWORD_RULES } from "../passwordRules";
 
-// Live checklist under a password field: each rule turns green once met.
-const PasswordRequirements: React.FC<{ password: string }> = ({
-  password,
-}) => (
-  <ul className="list-unstyled small text-start mt-2 mb-0" aria-label="Password requirements">
+// Live checklist for a password field: each rule turns green once met.
+// className overrides the default spacing (below a field: "mt-2 mb-0").
+const PasswordRequirements: React.FC<{
+  password: string;
+  className?: string;
+}> = ({ password, className = "mt-2 mb-0" }) => (
+  <ul
+    className={`list-unstyled small text-start ${className}`}
+    aria-label="Password requirements"
+  >
     {PASSWORD_RULES.map((rule) => {
       const met = rule.ok(password);
       return (
