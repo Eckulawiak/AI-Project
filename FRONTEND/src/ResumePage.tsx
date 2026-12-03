@@ -6,6 +6,9 @@
 // change, when the tab is hidden and as the page closes. Until the server
 // has them they're also kept on this device and restored on the next visit,
 // so closing the browser or an expired login loses nothing.
+// Each bullet is its own block with Edit, Save, Export and Regenerate
+// suggestion controls, and once there are bullet points the student picks
+// one of two templates to place them into (REQ-RES-3).
 // Grades and personal identifiers are stripped on the server (REQ-RES-8).
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -13,6 +16,9 @@ import Navbar from "./Navbar";
 import Footer from "./footer";
 import ResumeEntries from "./components/ResumeEntries";
 import CareerGoalsInput from "./components/CareerGoalsInput";
+import BulletBlock from "./components/BulletBlock";
+import ResumeTemplatePicker from "./components/ResumeTemplatePicker";
+import { TEMPLATES } from "./career/resumeTemplates";
 import { apiClient } from "./services/apiClient";
 import { getProjects, type StudentProject } from "./services/projectsApi";
 import { getResearch } from "./services/researchApi";
@@ -21,6 +27,7 @@ import {
   generateBlocks,
   getDraft,
   getResumeOptions,
+  regenerateBullet,
   saveDraft,
   saveDraftOnExit,
   savedElsewhere,
@@ -30,6 +37,8 @@ import {
   type ResumeDraft,
   type DraftBlock,
   type GeneratedBlock,
+  type ResumeHeader,
+  type ResumeTemplate,
 } from "./services/resumeApi";
 import { clearBackup, readBackup, writeBackup } from "./services/resumeBackup";
 import { CLASS_YEARS, type StudentProfile } from "./career/careerData";
@@ -47,6 +56,9 @@ interface UiBullet {
   id: number;
   text: string;
   edited: boolean;
+  // a new suggestion for this bullet is being written, or failed
+  busy?: boolean;
+  error?: string;
 }
 interface UiBlock {
   key: string;
@@ -122,32 +134,15 @@ const AfterOneSecond: React.FC<{ children: React.ReactNode }> = ({ children }) =
   return show ? <>{children}</> : null;
 };
 
-// A textarea that grows with its text.
-const BulletInput: React.FC<{
-  id: string;
-  value: string;
-  label: string;
-  onChange: (text: string) => void;
-}> = ({ id, value, label, onChange }) => {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-  }, [value]);
-  return (
-    <textarea
-      ref={ref}
-      id={id}
-      className="rp-bullet-input"
-      rows={1}
-      value={value}
-      aria-label={label}
-      maxLength={400}
-      onChange={(e) => onChange(e.target.value)}
-    />
-  );
+// The template the student picked, remembered on this device.
+const TEMPLATE_KEY = "qu_resume_template";
+const readTemplate = (): ResumeTemplate => {
+  try {
+    const t = window.localStorage.getItem(TEMPLATE_KEY);
+    return t === "modern" ? "modern" : "classic";
+  } catch {
+    return "classic";
+  }
 };
 
 const ResumePage: React.FC = () => {
@@ -162,6 +157,8 @@ const ResumePage: React.FC = () => {
   const [profile, setProfile] = useState<StudentProfile | null>(null);
   const [completed, setCompleted] = useState<Set<number>>(new Set());
   const [loadError, setLoadError] = useState("");
+  const [header, setHeader] = useState<ResumeHeader | null>(null);
+  const [template, setTemplate] = useState<ResumeTemplate>(readTemplate);
 
   // what to include
   const [classes, setClasses] = useState<ClassOption[]>([]);
@@ -199,8 +196,9 @@ const ResumePage: React.FC = () => {
   // --- load: profile, completed courses, saved draft ---
   useEffect(() => {
     getResumeOptions()
-      .then(({ profile, completedCourseIds }) => {
+      .then(({ profile, completedCourseIds, header }) => {
         setProfile(profile);
+        setHeader(header ?? null);
         setCompleted(new Set(completedCourseIds));
         if (profile.careerGoal) setGoals((g) => (g.some((x) => x.trim()) ? g : [profile.careerGoal!]));
       })
@@ -404,6 +402,47 @@ const ResumePage: React.FC = () => {
     updateBlock(key, (b) => ({ ...b, bullets: b.bullets.filter((x) => x.id !== id) }));
   const addBullet = (key: string) =>
     updateBlock(key, (b) => ({ ...b, bullets: [...b.bullets, bullet("", true)] }));
+  const setBullet = (key: string, id: number, patch: Partial<UiBullet>) =>
+    updateBlock(key, (b) => ({
+      ...b,
+      bullets: b.bullets.map((x) => (x.id === id ? { ...x, ...patch } : x)),
+    }));
+
+  // REQ-RES-3: a new version of one bullet; the rest of the section stays.
+  const regenerateOne = async (key: string, id: number) => {
+    const b = blocks.find((x) => x.key === key);
+    const target = b?.bullets.find((x) => x.id === id);
+    if (!b || !target) return;
+    setBullet(key, id, { busy: true, error: undefined });
+    try {
+      const { bullet: fresh } = await regenerateBullet({
+        kind: b.kind,
+        refId: b.refId,
+        current: tidy(target.text),
+        others: b.bullets.filter((x) => x.id !== id).map((x) => tidy(x.text)).filter(Boolean),
+        careerGoals: careerGoals(),
+      });
+      setBullet(key, id, { text: fresh, edited: false, busy: false, error: undefined });
+    } catch (e) {
+      // the bullet the student had stays
+      setBullet(key, id, { busy: false, error: errorText(e) });
+    }
+  };
+
+  // Export one bullet: copy it to paste anywhere. True when it worked.
+  const exportBullet = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(tidy(text));
+      return true;
+    } catch {
+      setSaveError("Couldn't copy. Select the text and copy it instead.");
+      return false;
+    }
+  };
+
+  // "Save" on a bullet: save the resume now, once this render's edits are in.
+  const [saveRequest, setSaveRequest] = useState(0);
+
   const removeBlock = (key: string) => setBlocks((bs) => bs.filter((b) => b.key !== key));
   const moveBlock = (key: string, by: -1 | 1) =>
     setBlocks((bs) => {
@@ -473,6 +512,10 @@ const ResumePage: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [draftKey, dirty, anyLoading, saving, draftLoaded, retryTick, conflict, save]);
 
+  useEffect(() => {
+    if (saveRequest > 0) void save();
+  }, [saveRequest, save]);
+
   // Keep unsaved edits on this device until the server has them.
   useEffect(() => {
     if (!draftLoaded) return;
@@ -524,6 +567,12 @@ const ResumePage: React.FC = () => {
     setConflict(null);
   };
 
+  // Which bullets the saved resume already has, per section.
+  const savedTexts = useMemo(
+    () => new Map(savedBlocks.map((b) => [b.key, new Set(b.bullets.map((x) => tidy(x.text)))])),
+    [savedBlocks],
+  );
+
   // --- review and export: always of the saved resume ---
   const savedBullets = savedBlocks.reduce((n, b) => n + b.bullets.length, 0);
   const reviewed = !!reviewedAt;
@@ -547,11 +596,21 @@ const ResumePage: React.FC = () => {
     }
   };
 
+  const pickTemplate = (t: ResumeTemplate) => {
+    setTemplate(t);
+    try {
+      window.localStorage.setItem(TEMPLATE_KEY, t);
+    } catch {
+      // remembered for this visit only
+    }
+  };
+  const templateName = TEMPLATES.find((t) => t.id === template)!.name;
+
   const download = async (format: ExportFormat) => {
     setDownloading(format);
     setExportError("");
     try {
-      await downloadResume(format);
+      await downloadResume(format, template);
     } catch (e) {
       setExportError(errorText(e));
     } finally {
@@ -566,7 +625,7 @@ const ResumePage: React.FC = () => {
         ? "Save your changes, then review your resume to download it."
         : !reviewed
           ? "The AI wrote these bullet points. Read each one, fix anything that isn't accurate, then check the box to download."
-          : `Reviewed ${new Date(reviewedAt!).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. Downloads use your saved resume.`;
+          : `Reviewed ${new Date(reviewedAt!).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. Downloads use your saved resume in the ${templateName} template.`;
 
   const copyAll = async () => {
     const text = draft
@@ -955,26 +1014,22 @@ const ResumePage: React.FC = () => {
                 {b.status !== "loading" && b.bullets.length > 0 && (
                   <ul className="rp-bullets">
                     {b.bullets.map((x, j) => (
-                      <li key={x.id} className="rp-bullet">
-                        <span className="rp-dot" aria-hidden="true">
-                          •
-                        </span>
-                        <BulletInput
-                          id={`rp-bullet-${x.id}`}
-                          value={x.text}
-                          label={`${b.heading}, bullet ${j + 1}`}
-                          onChange={(text) => editBullet(b.key, x.id, text)}
-                        />
-                        {x.edited && <span className="rp-edited">Edited</span>}
-                        <button
-                          type="button"
-                          className="rp-icon"
-                          aria-label={`Delete bullet ${j + 1}`}
-                          onClick={() => removeBullet(b.key, x.id)}
-                        >
-                          <i className="bi bi-x-lg" aria-hidden="true" />
-                        </button>
-                      </li>
+                      <BulletBlock
+                        key={x.id}
+                        id={x.id}
+                        index={j + 1}
+                        section={b.heading}
+                        text={x.text}
+                        edited={x.edited}
+                        saved={savedTexts.get(b.key)?.has(tidy(x.text)) ?? false}
+                        regenerating={!!x.busy}
+                        error={x.error}
+                        onChange={(text) => editBullet(b.key, x.id, text)}
+                        onSave={() => setSaveRequest((n) => n + 1)}
+                        onExport={() => exportBullet(x.text)}
+                        onRegenerate={() => regenerateOne(b.key, x.id)}
+                        onDelete={() => removeBullet(b.key, x.id)}
+                      />
                     ))}
                   </ul>
                 )}
@@ -988,6 +1043,16 @@ const ResumePage: React.FC = () => {
             ))}
           </section>
         </div>
+
+        {/* REQ-RES-3: once there are bullet points, place them in a template */}
+        {draft.some((b) => b.bullets.length > 0) && (
+          <ResumeTemplatePicker
+            template={template}
+            onChange={pickTemplate}
+            header={header}
+            blocks={draft}
+          />
+        )}
       </main>
 
       <Footer />

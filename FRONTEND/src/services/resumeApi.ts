@@ -43,12 +43,36 @@ export interface BlocksRequest {
   careerGoals: string[];
 }
 
+// The name and contact line at the top of the resume templates.
+export interface ResumeHeader {
+  name: string;
+  email: string;
+  major: string | null;
+  school: string | null;
+}
+
 export const getResumeOptions = () =>
-  apiClient<{ profile: StudentProfile; completedCourseIds: number[] }>("/api/resume/options");
+  apiClient<{ profile: StudentProfile; completedCourseIds: number[]; header?: ResumeHeader }>(
+    "/api/resume/options",
+  );
 
 // All new sections at once, or a single one to regenerate it.
 export const generateBlocks = (body: BlocksRequest) =>
   apiClient<{ blocks: GeneratedBlock[] }>("/api/resume/blocks", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+
+// A new version of one bullet point (REQ-RES-3). Only that section is
+// sent, with the bullet being replaced and the others in its section.
+export const regenerateBullet = (body: {
+  kind: BlockKind;
+  refId: number;
+  current: string;
+  others: string[];
+  careerGoals: string[];
+}) =>
+  apiClient<{ bullet: string }>("/api/resume/bullet", {
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -86,6 +110,12 @@ export const setReviewed = (reviewed: boolean, updatedAt: string | null) =>
 
 export type ExportFormat = "pdf" | "docx";
 
-// Download the saved, reviewed resume (REQ-RES-6).
-export const downloadResume = (format: ExportFormat) =>
-  apiDownload(`/api/resume/export?format=${format}`, `Resume.${format}`);
+// The two layouts a resume can be placed into (REQ-RES-3).
+export type ResumeTemplate = "classic" | "modern";
+
+// Download the saved, reviewed resume in the chosen template (REQ-RES-6).
+export const downloadResume = (format: ExportFormat, template: ResumeTemplate) =>
+  apiDownload(
+    `/api/resume/export?format=${format}&template=${template}`,
+    `Resume.${format}`,
+  );

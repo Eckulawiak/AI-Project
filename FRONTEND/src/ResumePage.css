@@ -296,10 +296,108 @@
   gap: 0.35rem;
 }
 
-.rp-bullet {
+/* --- one bullet per block (REQ-RES-3) --- */
+.rp-bullet-block {
+  border: 1px solid #e6e9f2;
+  border-radius: 10px;
+  padding: 0.55rem 0.65rem 0.5rem;
+  background: #ffffff;
+  min-width: 0;
+}
+
+.rp-bullet-block.editing {
+  border-color: #131d43;
+  box-shadow: 0 0 0 3px rgba(19, 29, 67, 0.08);
+}
+
+.rp-bullet-block[aria-busy="true"] {
+  background: #fafbfd;
+}
+
+.rp-bullet-main {
   display: flex;
   align-items: flex-start;
   gap: 0.4rem;
+  min-width: 0;
+}
+
+.rp-bullet-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  color: #131d43;
+  overflow-wrap: anywhere;
+}
+
+.rp-bullet-empty {
+  color: #9aa1b3;
+  font-style: italic;
+}
+
+.rp-bullet-delete {
+  margin-top: 0.1rem;
+}
+
+.rp-bullet-note {
+  margin: 0.35rem 0 0 1.2rem;
+  font-size: 0.85rem;
+}
+
+.rp-bullet-error {
+  margin: 0.35rem 0 0 1.2rem;
+  font-size: 0.85rem;
+  color: #8a1c1c;
+}
+
+.rp-bullet-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.45rem 0 0 1.2rem;
+}
+
+.rp-ctl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #131d43;
+  background: #f4f6fb;
+  border: 1px solid #e1e4ee;
+  border-radius: 8px;
+  padding: 0.3rem 0.6rem;
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.rp-ctl:hover:not(:disabled) {
+  background: #e8ecf6;
+}
+
+.rp-ctl.primary {
+  background: #131d43;
+  border-color: #131d43;
+  color: #ffb718;
+}
+
+.rp-ctl.primary:hover:not(:disabled) {
+  background: #1e2a5a;
+}
+
+.rp-ctl:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.rp-ctl:focus-visible {
+  outline: 2px solid #ffb718;
+  outline-offset: 1px;
 }
 
 .rp-dot {
@@ -360,6 +458,307 @@
 
   .rp-edited {
     display: none;
+  }
+
+  /* the four bullet controls share the row evenly, with thumb-sized targets */
+  .rp-bullet-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-left: 0;
+  }
+
+  .rp-ctl {
+    min-height: 44px;
+    font-size: 0.85rem;
+  }
+
+  .rp-bullet-delete {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .rp-bullet-note,
+  .rp-bullet-error {
+    margin-left: 0;
+  }
+}
+
+@media (min-width: 601px) and (max-width: 900px) {
+  .rp-bullet-controls {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* --- templates (REQ-RES-3) --- */
+.rt-panel {
+  margin-top: 1.5rem;
+}
+
+.rt-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin: 0.75rem 0 1.25rem;
+}
+
+.rt-choice {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  border: 2px solid #e1e4ee;
+  border-radius: 12px;
+  padding: 0.75rem;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.rt-choice input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.rt-choice.selected {
+  border-color: #131d43;
+  background: #f6f8fd;
+}
+
+.rt-choice:focus-within {
+  outline: 2px solid #ffb718;
+  outline-offset: 2px;
+}
+
+.rt-choice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  font-size: 0.85rem;
+  color: #4b5563;
+}
+
+.rt-choice-text strong {
+  color: #131d43;
+  font-size: 0.95rem;
+}
+
+/* the little page drawing in each choice */
+.rt-thumb {
+  flex: none;
+  width: 58px;
+  height: 74px;
+  border: 1px solid #d6dae6;
+  border-radius: 4px;
+  background: #ffffff;
+  padding: 7px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rt-thumb span {
+  display: block;
+  border-radius: 1px;
+}
+
+.rt-thumb-name {
+  height: 5px;
+  width: 60%;
+  background: #131d43;
+}
+
+.rt-thumb-contact {
+  height: 2px;
+  width: 75%;
+  background: #c3c8d6;
+}
+
+.rt-thumb-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+}
+
+.rt-thumb-title {
+  height: 3px;
+  width: 45%;
+  background: #131d43;
+}
+
+.rt-thumb-line {
+  height: 2px;
+  width: 100%;
+  background: #d6dae6;
+}
+
+.rt-thumb-line.short {
+  width: 70%;
+}
+
+.rt-thumb-classic {
+  align-items: center;
+}
+
+.rt-thumb-classic .rt-thumb-section {
+  width: 100%;
+}
+
+.rt-thumb-classic .rt-thumb-title {
+  width: 100%;
+  height: 1px;
+  margin-top: 2px;
+}
+
+.rt-thumb-modern .rt-thumb-contact {
+  border-bottom: 2px solid #ffb718;
+  height: 4px;
+  background: transparent;
+  border-top: 2px solid #c3c8d6;
+}
+
+.rt-thumb-modern .rt-thumb-title {
+  border-left: 2px solid #ffb718;
+}
+
+/* the preview: a page in the chosen layout */
+.rt-preview-wrap {
+  background: #eef0f5;
+  border-radius: 12px;
+  padding: 1rem;
+  overflow-x: auto;
+}
+
+.rt-preview-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #6b7280;
+  margin: 0 0 0.6rem;
+}
+
+.rt-paper {
+  max-width: 680px;
+  margin: 0 auto;
+  background: #ffffff;
+  box-shadow: 0 2px 10px rgba(19, 29, 67, 0.12);
+  padding: 2rem 2.25rem;
+  color: #111827;
+  font-family: Helvetica, Arial, sans-serif;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.rt-paper p {
+  margin: 0;
+}
+
+.rt-name {
+  font-weight: 700;
+  color: #131d43;
+}
+
+.rt-contact {
+  color: #4b5563;
+  margin-top: 0.3rem !important;
+}
+
+.rt-section {
+  margin-top: 1rem;
+}
+
+.rt-section-title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #131d43;
+  margin: 0 0 0.4rem;
+}
+
+.rt-entry {
+  margin-bottom: 0.5rem;
+}
+
+.rt-entry-heading {
+  font-weight: 700;
+}
+
+.rt-detail {
+  color: #4b5563;
+}
+
+.rt-bullets {
+  margin: 0.15rem 0 0;
+  padding-left: 1.1rem;
+}
+
+.rt-bullets li {
+  margin-top: 0.1rem;
+}
+
+/* Classic: centered header, uppercase titles over a navy rule */
+.rt-classic .rt-header {
+  text-align: center;
+}
+
+.rt-classic .rt-name {
+  font-size: 1.5rem;
+}
+
+.rt-classic .rt-section-title {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  border-bottom: 1px solid #131d43;
+  padding-bottom: 0.15rem;
+}
+
+/* Modern: left-aligned name over a gold accent, titles with a gold bar */
+.rt-modern .rt-name {
+  font-size: 1.7rem;
+  line-height: 1.15;
+}
+
+.rt-modern .rt-header::after {
+  content: "";
+  display: block;
+  width: 64px;
+  height: 3px;
+  background: #ffb718;
+  margin-top: 0.7rem;
+}
+
+.rt-modern .rt-section-title {
+  font-size: 0.9rem;
+  border-left: 3px solid #ffb718;
+  padding-left: 0.5rem;
+}
+
+.rt-modern .rt-entry-heading {
+  color: #131d43;
+}
+
+.rt-modern .rt-bullets {
+  list-style: none;
+  padding-left: 0.6rem;
+}
+
+.rt-modern .rt-bullets li::before {
+  content: "– ";
+}
+
+@media (max-width: 600px) {
+  .rt-choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rt-preview-wrap {
+    padding: 0.5rem;
+  }
+
+  .rt-paper {
+    padding: 1.1rem 1rem;
+    font-size: 0.78rem;
   }
 }
 

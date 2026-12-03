@@ -6,7 +6,11 @@ import {
   loadResumeInput,
   parseResumeRequest,
 } from "../Models/ResumeInputModel.js";
-import { generateBlocks } from "../Models/ResumeBlocksModel.js";
+import {
+  BULLET_LIMITS,
+  generateBlocks,
+  regenerateBullet,
+} from "../Models/ResumeBlocksModel.js";
 import {
   DraftConflict,
   ReviewError,
@@ -15,7 +19,14 @@ import {
   saveDraft,
   setReviewed,
 } from "../Models/ResumeDraftModel.js";
-import { EXPORT_TYPES, exportResume, type ExportFormat } from "../Models/ResumeExportModel.js";
+import {
+  EXPORT_TYPES,
+  RESUME_TEMPLATES,
+  exportResume,
+  getResumeHeader,
+  type ExportFormat,
+  type ResumeTemplate,
+} from "../Models/ResumeExportModel.js";
 import { getCourseHistory, getStudentProfile } from "../Models/RoadmapModel.js";
 import { completeWithFallback } from "../Utils/openRouter.js";
 
@@ -75,14 +86,16 @@ router.post("/generate", async (req, res) => {
 router.get("/options", async (req, res) => {
   try {
     const studentId = req.user!.userId;
-    const [profile, history] = await Promise.all([
+    const [profile, history, header] = await Promise.all([
       getStudentProfile(studentId),
       getCourseHistory(studentId),
+      getResumeHeader(studentId),
     ]);
     const completedCourseIds = [...history]
       .filter(([, status]) => status === "COMPLETED")
       .map(([id]) => id);
-    res.json({ profile, completedCourseIds });
+    // header: the name and contact line the resume templates show
+    res.json({ profile, completedCourseIds, header });
   } catch (e) {
     res.status(500).json({ error: errorMessage(e) });
   }
@@ -100,6 +113,47 @@ router.post("/blocks", async (req, res) => {
   } catch (e) {
     console.error("Resume block generation failed:", e);
     res.status(500).json({ error: "Couldn't generate bullet points. Try again." });
+  }
+});
+
+// POST /resume/bullet { kind, refId, current, others, careerGoals }
+// A new version of one bullet point (REQ-RES-3 "Regenerate suggestion").
+// Only that section's course, project or research is sent, with the
+// bullet being replaced and the others in its section so the new one
+// differs. Nothing is saved; the page puts it in place.
+router.post("/bullet", async (req, res) => {
+  const { kind, refId, current, others } = req.body ?? {};
+  if (kind !== "course" && kind !== "project" && kind !== "research")
+    return res.status(400).json({ error: "kind must be course, project or research." });
+  const id = Number(refId);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid refId." });
+  if (current != null && typeof current !== "string")
+    return res.status(400).json({ error: "current must be text." });
+  if (others != null && (!Array.isArray(others) || others.some((o: unknown) => typeof o !== "string")))
+    return res.status(400).json({ error: "others must be a list of text." });
+  if (String(current ?? "").length > BULLET_LIMITS.text || (others ?? []).length > BULLET_LIMITS.others)
+    return res.status(400).json({ error: "That section has too much text to send." });
+
+  const parsed = parseResumeRequest({
+    mode: "skills",
+    courseIds: kind === "course" ? [id] : [],
+    projectIds: kind === "project" ? [id] : [],
+    researchIds: kind === "research" ? [id] : [],
+    careerGoals: req.body?.careerGoals ?? [],
+  });
+  if ("error" in parsed) return res.status(400).json({ error: parsed.error });
+  try {
+    const result = await regenerateBullet(
+      req.user!.userId,
+      parsed.request,
+      String(current ?? ""),
+      (others ?? []) as string[],
+    );
+    if ("error" in result) return res.status(502).json(result);
+    res.json(result);
+  } catch (e) {
+    console.error("Bullet regeneration failed:", e);
+    res.status(500).json({ error: "Couldn't write a new bullet point. Try again." });
   }
 });
 
@@ -151,14 +205,22 @@ router.put("/draft/review", async (req, res) => {
   }
 });
 
-// GET /resume/export?format=pdf|docx -> the saved, reviewed resume as a
+// GET /resume/export?format=pdf|docx&template=classic|modern -> the saved, reviewed resume as a
 // file download (REQ-RES-6). 409 with the reason if it isn't reviewed yet.
 router.get("/export", async (req, res) => {
   const format = req.query.format;
   if (format !== "pdf" && format !== "docx")
     return res.status(400).json({ error: "format must be pdf or docx." });
+  // the template the student picked (REQ-RES-3); Classic if none
+  const template = req.query.template ?? "classic";
+  if (!RESUME_TEMPLATES.includes(template as ResumeTemplate))
+    return res.status(400).json({ error: `template must be ${RESUME_TEMPLATES.join(" or ")}.` });
   try {
-    const result = await exportResume(req.user!.userId, format as ExportFormat);
+    const result = await exportResume(
+      req.user!.userId,
+      format as ExportFormat,
+      template as ResumeTemplate,
+    );
     if ("blocked" in result) return res.status(409).json({ error: result.blocked });
     res.setHeader("Content-Type", EXPORT_TYPES[format as ExportFormat]);
     res.setHeader("Content-Disposition", `attachment; filename="${result.fileName}"`);

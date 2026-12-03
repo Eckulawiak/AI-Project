@@ -3,9 +3,14 @@
 // matches the saved content, never unsaved edits on screen. Export needs a
 // review first (REQ-SAFE-3), see ResumeDraftModel.setReviewed.
 //
-// Layout (the same in both formats): name, email and school at the top,
-// then Education, then one section per kind of block (Relevant Coursework,
-// Projects, Research) in the order the student arranged them.
+// Content (the same in both formats and both templates): name, email and
+// school at the top, then Education, then one section per kind of block
+// (Relevant Coursework, Projects, Research) in the order the student
+// arranged them. The student picks one of two templates (REQ-RES-3):
+//   classic - centered name, uppercase section titles over a navy rule
+//   modern  - left-aligned name over a gold accent line, section titles
+//             marked with a gold bar
+
 import React from "react";
 import {
   Document as PdfDocument,
@@ -28,6 +33,9 @@ import { supabase } from "../Database/supabaseClient.js";
 import { bulletCount, getDraft, type DraftBlock, type ResumeDraft } from "./ResumeDraftModel.js";
 
 export type ExportFormat = "pdf" | "docx";
+
+export const RESUME_TEMPLATES = ["classic", "modern"] as const;
+export type ResumeTemplate = (typeof RESUME_TEMPLATES)[number];
 
 export const EXPORT_TYPES: Record<ExportFormat, string> = {
   pdf: "application/pdf",
@@ -156,16 +164,55 @@ const pdfStyles = StyleSheet.create({
   bulletText: { flex: 1 },
 });
 
-export async function renderResumePdf(content: ResumeContent): Promise<Buffer> {
+const GOLD = "#ffb718";
+
+// Modern: what differs from Classic; everything else is shared.
+const modernPdf = StyleSheet.create({
+  name: {
+    fontSize: 24,
+    fontFamily: "Helvetica-Bold",
+    color: NAVY,
+    lineHeight: 1.15,
+  },
+  contact: { fontSize: 10, color: GRAY, marginTop: 4 },
+  rule: { height: 3, backgroundColor: GOLD, marginTop: 10, width: 64 },
+  sectionTitle: {
+    fontSize: 11.5,
+    fontFamily: "Helvetica-Bold",
+    color: NAVY,
+    borderLeftWidth: 3,
+    borderLeftColor: GOLD,
+    paddingLeft: 7,
+    marginBottom: 6,
+  },
+  entryHeading: { fontFamily: "Helvetica-Bold", color: NAVY },
+});
+
+export async function renderResumePdf(
+  content: ResumeContent,
+  template: ResumeTemplate = "classic",
+): Promise<Buffer> {
   const h = React.createElement;
+  const modern = template === "modern";
   const contact = [content.header.email, UNIVERSITY].filter(Boolean).join("  |  ");
+  const headingStyle = modern ? modernPdf.entryHeading : pdfStyles.entryHeading;
   const section = (title: string, children: React.ReactNode[]) =>
     h(
       View,
       { style: pdfStyles.section, key: title },
-      h(Text, { style: pdfStyles.sectionTitle }, title),
+      h(Text, { style: modern ? modernPdf.sectionTitle : pdfStyles.sectionTitle }, title),
       ...children,
     );
+  const header = modern
+    ? [
+        h(Text, { style: modernPdf.name, key: "name" }, content.header.name),
+        h(Text, { style: modernPdf.contact, key: "contact" }, contact),
+        h(View, { style: modernPdf.rule, key: "rule" }),
+      ]
+    : [
+        h(Text, { style: pdfStyles.name, key: "name" }, content.header.name),
+        h(Text, { style: pdfStyles.contact, key: "contact" }, contact),
+      ];
 
   const doc = h(
     PdfDocument,
@@ -173,13 +220,12 @@ export async function renderResumePdf(content: ResumeContent): Promise<Buffer> {
     h(
       Page,
       { size: "LETTER", style: pdfStyles.page },
-      h(Text, { style: pdfStyles.name }, content.header.name),
-      h(Text, { style: pdfStyles.contact }, contact),
+      ...header,
       section("Education", [
         h(
           View,
           { style: pdfStyles.entry, key: "edu" },
-          h(Text, { style: pdfStyles.entryHeading }, content.education.institution),
+          h(Text, { style: headingStyle }, content.education.institution),
           content.education.detail
             ? h(Text, { style: pdfStyles.entryDetail }, content.education.detail)
             : null,
@@ -192,12 +238,12 @@ export async function renderResumePdf(content: ResumeContent): Promise<Buffer> {
             h(
               View,
               { style: pdfStyles.entry, key: `${s.title}-${i}`, wrap: false },
-              h(Text, { style: pdfStyles.entryHeading }, e.heading),
+              h(Text, { style: headingStyle }, e.heading),
               ...e.bullets.map((b, j) =>
                 h(
                   View,
                   { style: pdfStyles.bulletRow, key: j },
-                  h(Text, { style: pdfStyles.bulletDot }, "•"),
+                  h(Text, { style: pdfStyles.bulletDot }, modern ? "–" : "•"),
                   h(Text, { style: pdfStyles.bulletText }, b),
                 ),
               ),
@@ -216,23 +262,35 @@ export async function renderResumePdf(content: ResumeContent): Promise<Buffer> {
 const WORD_NAVY = "131D43";
 const WORD_GRAY = "4B5563";
 
-export async function renderResumeDocx(content: ResumeContent): Promise<Buffer> {
+const WORD_GOLD = "FFB718";
+
+export async function renderResumeDocx(
+  content: ResumeContent,
+  template: ResumeTemplate = "classic",
+): Promise<Buffer> {
+  const modern = template === "modern";
   const contact = [content.header.email, UNIVERSITY].filter(Boolean).join("  |  ");
 
   const sectionTitle = (title: string) =>
-    new Paragraph({
-      spacing: { before: 240, after: 100 },
-      border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: WORD_NAVY, space: 1 } },
-      children: [
-        new TextRun({ text: title.toUpperCase(), bold: true, size: 22, color: WORD_NAVY, characterSpacing: 16 }),
-      ],
-    });
+    modern
+      ? new Paragraph({
+          spacing: { before: 240, after: 100 },
+          border: { left: { style: BorderStyle.SINGLE, size: 24, color: WORD_GOLD, space: 6 } },
+          children: [new TextRun({ text: title, bold: true, size: 23, color: WORD_NAVY })],
+        })
+      : new Paragraph({
+          spacing: { before: 240, after: 100 },
+          border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: WORD_NAVY, space: 1 } },
+          children: [
+            new TextRun({ text: title.toUpperCase(), bold: true, size: 22, color: WORD_NAVY, characterSpacing: 16 }),
+          ],
+        });
 
   const entryHeading = (text: string) =>
     new Paragraph({
       spacing: { before: 80, after: 20 },
       keepNext: true,
-      children: [new TextRun({ text, bold: true })],
+      children: [new TextRun({ text, bold: true, ...(modern ? { color: WORD_NAVY } : {}) })],
     });
 
   const bullet = (text: string, last: boolean) =>
@@ -242,16 +300,31 @@ export async function renderResumeDocx(content: ResumeContent): Promise<Buffer> 
       children: [new TextRun(text)],
     });
 
+  const header = modern
+    ? [
+        new Paragraph({
+          children: [new TextRun({ text: content.header.name, bold: true, size: 48, color: WORD_NAVY })],
+        }),
+        new Paragraph({
+          spacing: { after: 120 },
+          border: { bottom: { style: BorderStyle.SINGLE, size: 18, color: WORD_GOLD, space: 6 } },
+          children: [new TextRun({ text: contact, size: 20, color: WORD_GRAY })],
+        }),
+      ]
+    : [
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [new TextRun({ text: content.header.name, bold: true, size: 40, color: WORD_NAVY })],
+        }),
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          spacing: { after: 60 },
+          children: [new TextRun({ text: contact, size: 20, color: WORD_GRAY })],
+        }),
+      ];
+
   const children: Paragraph[] = [
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      children: [new TextRun({ text: content.header.name, bold: true, size: 40, color: WORD_NAVY })],
-    }),
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 60 },
-      children: [new TextRun({ text: contact, size: 20, color: WORD_GRAY })],
-    }),
+    ...header,
     sectionTitle("Education"),
     entryHeading(content.education.institution),
   ];
@@ -281,7 +354,7 @@ export async function renderResumeDocx(content: ResumeContent): Promise<Buffer> 
             {
               level: 0,
               format: LevelFormat.BULLET,
-              text: "•",
+              text: modern ? "–" : "•",
               alignment: AlignmentType.LEFT,
               style: { paragraph: { indent: { left: 360, hanging: 220 } } },
             },
@@ -308,12 +381,16 @@ export async function renderResumeDocx(content: ResumeContent): Promise<Buffer> 
 export async function exportResume(
   studentId: number,
   format: ExportFormat,
+  template: ResumeTemplate = "classic",
 ): Promise<{ file: Buffer; fileName: string } | { blocked: string }> {
   const draft = await getDraft(studentId);
   const blocked = exportBlocker(draft);
   if (blocked) return { blocked };
   const header = await getResumeHeader(studentId);
   const content = buildResumeContent(header, draft.blocks);
-  const file = format === "pdf" ? await renderResumePdf(content) : await renderResumeDocx(content);
+  const file =
+    format === "pdf"
+      ? await renderResumePdf(content, template)
+      : await renderResumeDocx(content, template);
   return { file, fileName: exportFileName(header, format) };
 }

@@ -167,3 +167,30 @@ Hope this helps!`;
   // a section the reply skipped is missing, so the page offers a Retry
   assert.equal(found.has("SER 340"), false);
 });
+
+test("regenerating one bullet sends only its section, the bullet and its neighbors", () => {
+  const { buildBulletPrompt } = ResumeBlocks;
+  const prompt = buildBulletPrompt(
+    input,
+    input.sections[1]!,
+    "Built a budgeting app in React",
+    ["Stored data in Supabase"],
+  );
+  assert.ok(prompt.includes("Budget App"));
+  assert.ok(prompt.includes("It replaces this bullet point:\n- Built a budgeting app in React"));
+  assert.ok(prompt.includes("- Stored data in Supabase"));
+  assert.ok(prompt.includes("Write ONE new resume bullet point"));
+  // other sections are not sent
+  assert.ok(!prompt.includes("SER 491") && !prompt.includes("Sleep and Study Habits"));
+});
+
+test("a bullet the student typed is scrubbed before it reaches the AI", () => {
+  const { buildBulletPrompt } = ResumeBlocks;
+  const body = buildOpenRouterBody(
+    "test/model",
+    buildBulletPrompt(input, input.sections[1]!, "Earned an A and kept a GPA of 3.9", [
+      "Emailed jo@qu.edu weekly",
+    ]),
+  );
+  assert.deepEqual(findSensitive(JSON.stringify(body)), []);
+});
