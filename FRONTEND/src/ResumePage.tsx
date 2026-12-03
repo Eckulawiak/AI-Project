@@ -72,6 +72,14 @@ const titlesById = (rows: StudentProject[]) =>
   Object.fromEntries(rows.map((p) => [p.id, p.title])) as Record<number, string>;
 const yearLabel = (y: string | null) => CLASS_YEARS.find((c) => c.id === y)?.label;
 
+// The resume's content as one string, to tell whether anything changed.
+// Field by field, not JSON.stringify of the blocks: the saved copy comes
+// back from Postgres (jsonb) with its keys in a different order.
+const contentKey = (blocks: DraftBlock[]) =>
+  JSON.stringify(
+    blocks.map((b) => [b.kind, b.refId, b.heading, b.bullets.map((x) => [x.text, x.edited])]),
+  );
+
 // What gets saved, and what "unsaved changes" compares against.
 const toDraft = (blocks: UiBlock[]): DraftBlock[] =>
   blocks
@@ -151,7 +159,7 @@ const ResumePage: React.FC = () => {
 
   // the resume
   const [blocks, setBlocks] = useState<UiBlock[]>([]);
-  const [savedSnapshot, setSavedSnapshot] = useState("[]");
+  const [savedBlocks, setSavedBlocks] = useState<DraftBlock[]>([]);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -182,7 +190,7 @@ const ResumePage: React.FC = () => {
             status: "ready" as const,
           })),
         );
-        setSavedSnapshot(JSON.stringify(draft.blocks));
+        setSavedBlocks(draft.blocks);
         setSavedAt(draft.updatedAt);
         setReviewedAt(draft.reviewedAt ?? null);
       })
@@ -370,7 +378,7 @@ const ResumePage: React.FC = () => {
 
   // --- save ---
   const draft = toDraft(blocks);
-  const dirty = JSON.stringify(draft) !== savedSnapshot;
+  const dirty = contentKey(draft) !== contentKey(savedBlocks);
 
   useEffect(() => {
     if (!dirty) return;
@@ -384,7 +392,7 @@ const ResumePage: React.FC = () => {
     setSaveError("");
     try {
       const saved = await saveDraft(draft);
-      setSavedSnapshot(JSON.stringify(saved.blocks));
+      setSavedBlocks(saved.blocks);
       setSavedAt(saved.updatedAt);
       // the server clears the review when the content changed
       setReviewedAt(saved.reviewedAt ?? null);
@@ -396,13 +404,7 @@ const ResumePage: React.FC = () => {
   };
 
   // --- review and export: always of the saved resume ---
-  const savedBullets = useMemo(() => {
-    try {
-      return (JSON.parse(savedSnapshot) as DraftBlock[]).reduce((n, b) => n + b.bullets.length, 0);
-    } catch {
-      return 0;
-    }
-  }, [savedSnapshot]);
+  const savedBullets = savedBlocks.reduce((n, b) => n + b.bullets.length, 0);
   const reviewed = !!reviewedAt;
   const canReview = savedBullets > 0 && !dirty && !saving && !anyLoading;
   const canExport = reviewed && canReview;
