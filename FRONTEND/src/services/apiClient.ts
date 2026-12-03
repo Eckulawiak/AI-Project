@@ -3,6 +3,17 @@ import { loadSession, clearSession } from "../Session";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:3000";
 
+/** An error answer from the API, with its status and body for callers that need them. */
+export class ApiError extends Error {
+  status: number;
+  data: unknown;
+  constructor(message: string, status: number, data: unknown) {
+    super(message);
+    this.status = status;
+    this.data = data;
+  }
+}
+
 /**
  * A centralized wrapper for the standard fetch API.
  * Automatically attaches authorization headers and handles 401 unauthenticated errors.
@@ -38,8 +49,10 @@ export async function apiClient<T>(
   // Handle standard HTTP errors
   if (!response.ok) {
     const errorData = await response.json().catch(() => null);
-    throw new Error(
+    throw new ApiError(
       errorData?.error || `Request failed with status: ${response.status}`,
+      response.status,
+      errorData,
     );
   }
 
@@ -84,6 +97,11 @@ export async function apiDownload(endpoint: string, fallbackName: string): Promi
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// Browsers allow about 64 KB of keepalive request bodies; stay under it.
+export const KEEPALIVE_LIMIT_BYTES = 60_000;
+export const exceedsKeepaliveLimit = (json: string) =>
+  new TextEncoder().encode(json).length > KEEPALIVE_LIMIT_BYTES;
+
 /**
  * Send a request that should still go out while the page is closing (for
  * example a last autosave). Uses fetch's keepalive, which browsers limit
@@ -92,7 +110,8 @@ export async function apiDownload(endpoint: string, fallbackName: string): Promi
  */
 export function apiSendOnExit(endpoint: string, method: string, body: unknown): void {
   const json = JSON.stringify(body);
-  if (json.length > 60_000) return;
+  // the limit is in bytes; accented letters and symbols take 2-4 each
+  if (exceedsKeepaliveLimit(json)) return;
   const session = loadSession();
   if (!session?.token) return;
   try {

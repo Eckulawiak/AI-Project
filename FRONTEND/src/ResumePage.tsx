@@ -23,9 +23,11 @@ import {
   getResumeOptions,
   saveDraft,
   saveDraftOnExit,
+  savedElsewhere,
   setReviewed,
   type BlockKind,
   type ExportFormat,
+  type ResumeDraft,
   type DraftBlock,
   type GeneratedBlock,
 } from "./services/resumeApi";
@@ -183,6 +185,9 @@ const ResumePage: React.FC = () => {
   const [draftLoaded, setDraftLoaded] = useState(false);
   const [restored, setRestored] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
+  // the resume was saved in another tab or on another device since these
+  // edits started: autosave stops until the student picks a version
+  const [conflict, setConflict] = useState<ResumeDraft | null>(null);
   const [copied, setCopied] = useState(false);
 
   // review and export (REQ-SAFE-3, REQ-RES-6)
@@ -417,20 +422,20 @@ const ResumePage: React.FC = () => {
   const draftKey = contentKey(draft);
 
   // The latest values, for the save and page-close handlers below.
-  const latest = useRef({ draft, dirty, draftLoaded });
-  latest.current = { draft, dirty, draftLoaded };
+  const latest = useRef({ draft, dirty, draftLoaded, savedAt, conflict });
+  latest.current = { draft, dirty, draftLoaded, savedAt, conflict };
   const savingRef = useRef(false);
   // Content the server saved differently from how it was sent. Never sent
   // again as is, so autosave can't loop; the next edit clears it.
   const rewrittenRef = useRef<string | null>(null);
 
   const save = useCallback(async () => {
-    if (savingRef.current || !latest.current.draftLoaded) return;
+    if (savingRef.current || !latest.current.draftLoaded || latest.current.conflict) return;
     savingRef.current = true;
     setSaving(true);
     const sending = latest.current.draft;
     try {
-      const saved = await saveDraft(sending);
+      const saved = await saveDraft(sending, latest.current.savedAt);
       rewrittenRef.current =
         contentKey(saved.blocks) === contentKey(sending) ? null : contentKey(sending);
       setSavedBlocks(saved.blocks);
@@ -441,6 +446,12 @@ const ResumePage: React.FC = () => {
       // nothing left that only this device has
       if (contentKey(latest.current.draft) === contentKey(saved.blocks)) clearBackup();
     } catch (e) {
+      const newer = savedElsewhere(e);
+      if (newer) {
+        setConflict(newer);
+        setSaveError("");
+        return;
+      }
       // the browser says "Failed to fetch" when the server can't be reached
       const reason = errorText(e) === "Failed to fetch" ? "Can't reach the server." : errorText(e);
       setSaveError(
@@ -456,11 +467,11 @@ const ResumePage: React.FC = () => {
   // Autosave a moment after the last change; edits restart the wait.
   // Waits while sections are being written, and for a save in progress.
   useEffect(() => {
-    if (!draftLoaded || !dirty || anyLoading || saving) return;
+    if (!draftLoaded || !dirty || anyLoading || saving || conflict) return;
     if (rewrittenRef.current === draftKey) return;
     const t = window.setTimeout(() => void save(), AUTOSAVE_DELAY_MS);
     return () => window.clearTimeout(t);
-  }, [draftKey, dirty, anyLoading, saving, draftLoaded, retryTick, save]);
+  }, [draftKey, dirty, anyLoading, saving, draftLoaded, retryTick, conflict, save]);
 
   // Keep unsaved edits on this device until the server has them.
   useEffect(() => {
@@ -476,8 +487,8 @@ const ResumePage: React.FC = () => {
       if (document.visibilityState === "hidden" && latest.current.dirty) void save();
     };
     const onClose = () => {
-      const { dirty, draftLoaded, draft } = latest.current;
-      if (dirty && draftLoaded) saveDraftOnExit(draft);
+      const { dirty, draftLoaded, draft, savedAt, conflict } = latest.current;
+      if (dirty && draftLoaded && !conflict) saveDraftOnExit(draft, savedAt);
     };
     document.addEventListener("visibilitychange", onHidden);
     window.addEventListener("pagehide", onClose);
@@ -486,6 +497,32 @@ const ResumePage: React.FC = () => {
       window.removeEventListener("pagehide", onClose);
     };
   }, [save]);
+
+  // --- saved in another tab: the student picks which version to keep ---
+  const useNewer = () => {
+    if (!conflict) return;
+    setBlocks(
+      conflict.blocks.map((b) => ({
+        ...b,
+        bullets: b.bullets.map((x) => bullet(x.text, x.edited)),
+        status: "ready" as const,
+      })),
+    );
+    setSavedBlocks(conflict.blocks);
+    setSavedAt(conflict.updatedAt);
+    setReviewedAt(conflict.reviewedAt ?? null);
+    clearBackup();
+    setConflict(null);
+  };
+  const keepMine = () => {
+    if (!conflict) return;
+    // these edits now build on the newer save, and autosave replaces it
+    setSavedBlocks(conflict.blocks);
+    setSavedAt(conflict.updatedAt);
+    setReviewedAt(conflict.reviewedAt ?? null);
+    rewrittenRef.current = null;
+    setConflict(null);
+  };
 
   // --- review and export: always of the saved resume ---
   const savedBullets = savedBlocks.reduce((n, b) => n + b.bullets.length, 0);
@@ -569,7 +606,9 @@ const ResumePage: React.FC = () => {
           </div>
           <div className="rp-save">
             <span className={`rp-save-status${saveError && dirty ? " failed" : ""}`} role="status">
-              {saving ? (
+              {conflict ? (
+                "Changed in another tab"
+              ) : saving ? (
                 "Saving…"
               ) : dirty ? (
                 saveError ? (
@@ -590,7 +629,7 @@ const ResumePage: React.FC = () => {
               type="button"
               className="btn-generate"
               onClick={() => void save()}
-              disabled={!draftLoaded || !dirty || saving || anyLoading}
+              disabled={!draftLoaded || !dirty || saving || anyLoading || !!conflict}
               title="Your resume saves on its own. Use this to save right now."
             >
               Save now
@@ -607,6 +646,26 @@ const ResumePage: React.FC = () => {
           <p className="rp-alert" role="alert">
             <i className="bi bi-exclamation-circle" /> {saveError}
           </p>
+        )}
+        {conflict && (
+          <div className="rp-conflict" role="alert">
+            <p>
+              <i className="bi bi-exclamation-triangle" aria-hidden="true" /> Your resume was saved in
+              another tab or on another device
+              {conflict.updatedAt
+                ? ` (${new Date(conflict.updatedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })})`
+                : ""}
+              , after you started these edits. Which version do you want to keep?
+            </p>
+            <div className="rp-conflict-btns">
+              <button type="button" className="btn-export" onClick={useNewer}>
+                Use the newer saved version
+              </button>
+              <button type="button" className="rp-text-btn" onClick={keepMine}>
+                Keep the edits on this page
+              </button>
+            </div>
+          </div>
         )}
         {restored && (
           <p className="rp-info" role="status">

@@ -8,6 +8,7 @@ import {
 } from "../Models/ResumeInputModel.js";
 import { generateBlocks } from "../Models/ResumeBlocksModel.js";
 import {
+  DraftConflict,
   ReviewError,
   getDraft,
   parseDraft,
@@ -111,13 +112,21 @@ router.get("/draft", async (req, res) => {
   }
 });
 
-// PUT /resume/draft { blocks } -> save the resume, edits included (REQ-RES-4)
+// PUT /resume/draft { blocks, baseVersion } -> save the resume, edits included (REQ-RES-4)
+// baseVersion: the updatedAt of the saved resume the edits started from
+// (null for a first save). 409 with the saved resume if it has changed
+// since, from another tab or device (REQ-RES-7).
 router.put("/draft", async (req, res) => {
   try {
+    const base = req.body?.baseVersion;
+    if (base !== null && typeof base !== "string")
+      return res.status(400).json({ error: "baseVersion (the saved version you edited) is required." });
     const parsed = parseDraft(req.body);
     if ("error" in parsed) return res.status(400).json({ error: parsed.error });
-    res.json(await saveDraft(req.user!.userId, parsed.blocks));
+    res.json(await saveDraft(req.user!.userId, parsed.blocks, base));
   } catch (e) {
+    if (e instanceof DraftConflict)
+      return res.status(409).json({ error: e.message, conflict: true, current: e.current });
     res.status(500).json({ error: errorMessage(e) });
   }
 });
