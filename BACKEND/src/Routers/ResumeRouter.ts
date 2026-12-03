@@ -122,15 +122,20 @@ router.put("/draft", async (req, res) => {
   }
 });
 
-// PUT /resume/draft/review { reviewed: true | false } -> the student
-// confirms they've read and checked the saved resume (REQ-SAFE-3). Saving
-// a change afterwards clears it.
+// PUT /resume/draft/review { reviewed: true | false, updatedAt } -> the
+// student confirms they've read and checked the saved resume (REQ-SAFE-3).
+// updatedAt is the saved version they were looking at; if it has changed
+// since, the answer is 409 and nothing is marked. Saving a change
+// afterwards clears the review.
 router.put("/draft/review", async (req, res) => {
   const reviewed = req.body?.reviewed;
   if (typeof reviewed !== "boolean")
     return res.status(400).json({ error: "reviewed must be true or false." });
+  const version = req.body?.updatedAt;
+  if (reviewed && typeof version !== "string")
+    return res.status(400).json({ error: "updatedAt (the saved version you reviewed) is required." });
   try {
-    res.json(await setReviewed(req.user!.userId, reviewed));
+    res.json(await setReviewed(req.user!.userId, reviewed, reviewed ? version : null));
   } catch (e) {
     if (e instanceof ReviewError) return res.status(e.status).json({ error: e.message });
     res.status(500).json({ error: errorMessage(e) });

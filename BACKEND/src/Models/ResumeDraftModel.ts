@@ -121,19 +121,46 @@ export class ReviewError extends Error {
   status = 409;
 }
 
+export const CHANGED_SINCE_OPENED =
+  "Your resume was changed somewhere else since you opened it. Refresh the page and review it again.";
+
 // Mark the saved resume reviewed (or not). Only a saved resume with bullet
 // points can be reviewed: the review is of what is stored, not of what is
 // on screen.
-export async function setReviewed(studentId: number, reviewed: boolean): Promise<ResumeDraft> {
+//
+// reviewedVersion is the updatedAt of the saved resume the student was
+// looking at. The update only applies if that is still the saved version,
+// in the same database statement, so a save from another tab or request
+// that lands in between can't get marked reviewed unread.
+export async function setReviewed(
+  studentId: number,
+  reviewed: boolean,
+  reviewedVersion: string | null,
+): Promise<ResumeDraft> {
+  if (!reviewed) {
+    const { data, error } = await supabase
+      .from("resume_drafts")
+      .update({ reviewed_at: null })
+      .eq("student_id", studentId)
+      .select(COLUMNS)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return data ? toDraft(data) : getDraft(studentId);
+  }
+
   const current = await getDraft(studentId);
-  if (reviewed && bulletCount(current.blocks) === 0)
+  if (bulletCount(current.blocks) === 0)
     throw new ReviewError("Save a resume with bullet points before marking it reviewed.");
+  if (!reviewedVersion) throw new ReviewError(CHANGED_SINCE_OPENED);
+
   const { data, error } = await supabase
     .from("resume_drafts")
-    .update({ reviewed_at: reviewed ? new Date().toISOString() : null })
+    .update({ reviewed_at: new Date().toISOString() })
     .eq("student_id", studentId)
+    .eq("updated_at", reviewedVersion)
     .select(COLUMNS)
     .maybeSingle();
   if (error) throw new Error(error.message);
-  return data ? toDraft(data) : current;
+  if (!data) throw new ReviewError(CHANGED_SINCE_OPENED);
+  return toDraft(data);
 }

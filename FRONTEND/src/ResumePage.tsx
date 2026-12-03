@@ -416,7 +416,7 @@ const ResumePage: React.FC = () => {
     setReviewing(true);
     setExportError("");
     try {
-      const d = await setReviewed(next);
+      const d = await setReviewed(next, savedAt);
       setReviewedAt(d.reviewedAt ?? null);
     } catch (e) {
       setReviewedAt(before);

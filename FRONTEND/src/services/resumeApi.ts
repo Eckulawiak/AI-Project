@@ -62,10 +62,12 @@ export const saveDraft = (blocks: DraftBlock[]) =>
   });
 
 // Confirm (or undo) that the saved resume has been reviewed. Needed to export.
-export const setReviewed = (reviewed: boolean) =>
+// updatedAt is the saved version on screen; the server refuses (409) if
+// it has changed since, for example from another tab.
+export const setReviewed = (reviewed: boolean, updatedAt: string | null) =>
   apiClient<ResumeDraft>("/api/resume/draft/review", {
     method: "PUT",
-    body: JSON.stringify({ reviewed }),
+    body: JSON.stringify({ reviewed, updatedAt }),
   });
 
 export type ExportFormat = "pdf" | "docx";
