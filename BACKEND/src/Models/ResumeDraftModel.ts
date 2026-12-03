@@ -95,25 +95,52 @@ export async function getDraft(studentId: number): Promise<ResumeDraft> {
   return toDraft(data);
 }
 
+// The saved resume changed since the version these edits started from
+// (another tab or device saved in between). Nothing was written; `current`
+// is what is saved now, so the page can ask which to keep.
+export class DraftConflict extends Error {
+  status = 409;
+  constructor(public current: ResumeDraft) {
+    super("Your resume was changed in another tab or on another device.");
+  }
+}
+
+// Save the resume. baseVersion is the updatedAt of the saved resume these
+// edits started from (null if there wasn't one yet). The write only
+// happens if that is still the saved version, checked in the same database
+// statement, so an older tab can never silently replace newer edits.
 // Saving the same content keeps the review; any change clears it.
-export async function saveDraft(studentId: number, blocks: DraftBlock[]): Promise<ResumeDraft> {
+export async function saveDraft(
+  studentId: number,
+  blocks: DraftBlock[],
+  baseVersion: string | null,
+): Promise<ResumeDraft> {
   const current = await getDraft(studentId);
-  const unchanged = sameContent(current.blocks, blocks);
+  if (sameContent(current.blocks, blocks)) return current; // nothing to write
+  if (current.updatedAt !== baseVersion) throw new DraftConflict(current);
+
+  const row = { blocks, updated_at: new Date().toISOString(), reviewed_at: null };
+  if (baseVersion === null) {
+    // first save: insert, and lose to anyone who got there first
+    const { data, error } = await supabase
+      .from("resume_drafts")
+      .insert({ student_id: studentId, ...row })
+      .select(COLUMNS)
+      .single();
+    if (error?.code === "23505") throw new DraftConflict(await getDraft(studentId));
+    if (error || !data) throw new Error(error?.message ?? "Could not save your resume");
+    return toDraft(data);
+  }
+
   const { data, error } = await supabase
     .from("resume_drafts")
-    .upsert(
-      {
-        student_id: studentId,
-        blocks,
-        // nothing changed: keep the time, so the review still counts
-        updated_at: unchanged && current.updatedAt ? current.updatedAt : new Date().toISOString(),
-        reviewed_at: unchanged ? current.reviewedAt : null,
-      },
-      { onConflict: "student_id" },
-    )
+    .update(row)
+    .eq("student_id", studentId)
+    .eq("updated_at", baseVersion)
     .select(COLUMNS)
-    .single();
-  if (error || !data) throw new Error(error?.message ?? "Could not save your resume");
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new DraftConflict(await getDraft(studentId));
   return toDraft(data);
 }
 
