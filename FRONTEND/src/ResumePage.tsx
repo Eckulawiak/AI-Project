@@ -1,15 +1,16 @@
-// Resume page: pick classes and projects, generate bullet points one block
-// per course or project (REQ-RES-2), regenerate any single block
+// Resume page: pick classes, projects and research, generate bullet points
+// one block per course, project or research (REQ-RES-2), regenerate any single block
 // (REQ-RES-5), edit bullets inline and save the draft (REQ-RES-4).
 // Grades and personal identifiers are stripped on the server (REQ-RES-8).
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import Navbar from "./Navbar";
 import Footer from "./footer";
-import ResumeProjects from "./components/ResumeProjects";
+import ResumeEntries from "./components/ResumeEntries";
 import CareerGoalsInput from "./components/CareerGoalsInput";
 import { apiClient } from "./services/apiClient";
 import { getProjects, type StudentProject } from "./services/projectsApi";
+import { getResearch } from "./services/researchApi";
 import {
   generateBlocks,
   getDraft,
@@ -47,6 +48,24 @@ interface UiBlock {
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const keyOf = (kind: BlockKind, id: number) => `${kind}:${id}`;
+const KIND_LABEL: Record<BlockKind, string> = {
+  course: "Class",
+  project: "Project",
+  research: "Research",
+};
+const toggleIn = (s: Set<number>, id: number) => {
+  const next = new Set(s);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  return next;
+};
+const without = (s: Set<number>, id: number) => {
+  const next = new Set(s);
+  next.delete(id);
+  return next;
+};
+const titlesById = (rows: StudentProject[]) =>
+  Object.fromEntries(rows.map((p) => [p.id, p.title])) as Record<number, string>;
 const yearLabel = (y: string | null) => CLASS_YEARS.find((c) => c.id === y)?.label;
 
 // What gets saved, and what "unsaved changes" compares against.
@@ -122,6 +141,8 @@ const ResumePage: React.FC = () => {
   const [picked, setPicked] = useState<Record<string, string>>({}); // course code -> offering id
   const [projectIds, setProjectIds] = useState<Set<number>>(new Set());
   const [projectTitles, setProjectTitles] = useState<Record<number, string>>({});
+  const [researchIds, setResearchIds] = useState<Set<number>>(new Set());
+  const [researchTitles, setResearchTitles] = useState<Record<number, string>>({});
   const [goals, setGoals] = useState<string[]>([""]);
 
   // the resume
@@ -157,9 +178,10 @@ const ResumePage: React.FC = () => {
       .catch((e) => setSaveError(`Couldn't load your saved resume. ${errorText(e)}`));
 
     getProjects()
-      .then((ps: StudentProject[]) =>
-        setProjectTitles(Object.fromEntries(ps.map((p) => [p.id, p.title]))),
-      )
+      .then((ps) => setProjectTitles(titlesById(ps)))
+      .catch(() => {});
+    getResearch()
+      .then((rs) => setResearchTitles(titlesById(rs)))
       .catch(() => {});
   }, []);
 
@@ -213,7 +235,8 @@ const ResumePage: React.FC = () => {
     .map((c) => (picked[c.courseCode] ? Number(picked[c.courseCode]) : null))
     .filter((id): id is number => id != null && !inResume.has(keyOf("course", id)));
   const newProjectIds = [...projectIds].filter((id) => !inResume.has(keyOf("project", id)));
-  const newCount = newCourseIds.length + newProjectIds.length;
+  const newResearchIds = [...researchIds].filter((id) => !inResume.has(keyOf("research", id)));
+  const newCount = newCourseIds.length + newProjectIds.length + newResearchIds.length;
   const anyLoading = blocks.some((b) => b.status === "loading");
 
   const careerGoals = () => goals.map((g) => g.trim()).filter(Boolean);
@@ -229,7 +252,11 @@ const ResumePage: React.FC = () => {
   });
 
   const headingFor = (kind: BlockKind, id: number) =>
-    kind === "course" ? courseHeading(id) : (projectTitles[id] ?? "Project");
+    kind === "course"
+      ? courseHeading(id)
+      : kind === "project"
+        ? (projectTitles[id] ?? "Project")
+        : (researchTitles[id] ?? "Research");
 
   // --- generate new sections (REQ-RES-2) ---
   const generateNew = async () => {
@@ -237,6 +264,7 @@ const ResumePage: React.FC = () => {
     const pending: UiBlock[] = [
       ...newCourseIds.map((id) => ({ kind: "course" as const, id })),
       ...newProjectIds.map((id) => ({ kind: "project" as const, id })),
+      ...newResearchIds.map((id) => ({ kind: "research" as const, id })),
     ].map(({ kind, id }) => ({
       key: keyOf(kind, id),
       kind,
@@ -251,6 +279,7 @@ const ResumePage: React.FC = () => {
       const { blocks: made } = await generateBlocks({
         courseIds: newCourseIds,
         projectIds: newProjectIds,
+        researchIds: newResearchIds,
         careerGoals: careerGoals(),
       });
       const byKey = new Map(made.map((g) => [g.key, g]));
@@ -282,6 +311,7 @@ const ResumePage: React.FC = () => {
       const { blocks: made } = await generateBlocks({
         courseIds: target.kind === "course" ? [target.refId] : [],
         projectIds: target.kind === "project" ? [target.refId] : [],
+        researchIds: target.kind === "research" ? [target.refId] : [],
         careerGoals: careerGoals(),
       });
       const g = made.find((x) => x.key === key);
@@ -504,29 +534,30 @@ const ResumePage: React.FC = () => {
               )}
             </div>
 
-            <ResumeProjects
+            <ResumeEntries
+              kind="project"
               selectedIds={projectIds}
-              onToggle={(id) =>
-                setProjectIds((s) => {
-                  const next = new Set(s);
-                  if (next.has(id)) next.delete(id);
-                  else next.add(id);
-                  return next;
-                })
-              }
+              onToggle={(id) => setProjectIds((s) => toggleIn(s, id))}
               onAdded={(id) => {
                 setProjectIds((s) => new Set(s).add(id));
                 getProjects()
-                  .then((ps) => setProjectTitles(Object.fromEntries(ps.map((p) => [p.id, p.title]))))
+                  .then((ps) => setProjectTitles(titlesById(ps)))
                   .catch(() => {});
               }}
-              onDeleted={(id) =>
-                setProjectIds((s) => {
-                  const next = new Set(s);
-                  next.delete(id);
-                  return next;
-                })
-              }
+              onDeleted={(id) => setProjectIds((s) => without(s, id))}
+            />
+
+            <ResumeEntries
+              kind="research"
+              selectedIds={researchIds}
+              onToggle={(id) => setResearchIds((s) => toggleIn(s, id))}
+              onAdded={(id) => {
+                setResearchIds((s) => new Set(s).add(id));
+                getResearch()
+                  .then((rs) => setResearchTitles(titlesById(rs)))
+                  .catch(() => {});
+              }}
+              onDeleted={(id) => setResearchIds((s) => without(s, id))}
             />
 
             <CareerGoalsInput goals={goals} onChange={setGoals} />
@@ -539,12 +570,12 @@ const ResumePage: React.FC = () => {
             >
               <i className="bi bi-stars" aria-hidden="true" />{" "}
               {newCount === 0
-                ? "Pick a class or project to add"
+                ? "Pick a class, project or research to add"
                 : `Write bullet points for ${newCount} ${newCount === 1 ? "item" : "items"}`}
             </button>
             <p className="ri-hint rp-privacy">
               <i className="bi bi-shield-lock" aria-hidden="true" /> Only your classes' skills,
-              your projects and your goals are sent to the AI. Grades and personal details never
+              your projects, your research and your goals are sent to the AI. Grades and personal details never
               are.
             </p>
           </section>
@@ -567,8 +598,9 @@ const ResumePage: React.FC = () => {
 
             {blocks.length === 0 && (
               <p className="placeholder-text rp-empty">
-                Pick classes or projects on the left and click <strong>Write bullet points</strong>.
-                Each class and project gets its own section that you can edit or regenerate.
+                Pick classes, projects or research on the left and click{" "}
+                <strong>Write bullet points</strong>. Each class, project and research gets its own
+                section that you can edit or regenerate.
               </p>
             )}
 
@@ -576,7 +608,7 @@ const ResumePage: React.FC = () => {
               <article key={b.key} className={`rp-block ${b.status}`} aria-busy={b.status === "loading"}>
                 <header className="rp-block-head">
                   <div className="rp-block-title">
-                    <span className="rp-kind">{b.kind === "course" ? "Class" : "Project"}</span>
+                    <span className="rp-kind">{KIND_LABEL[b.kind]}</span>
                     <h3>{b.heading}</h3>
                   </div>
                   <div className="rp-block-actions">

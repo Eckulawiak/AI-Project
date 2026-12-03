@@ -16,8 +16,9 @@ const router = express.Router();
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : "Unknown error");
 
 // Mounted behind RequireStudent. The body holds only what the student
-// picked (REQ-RES-1): { mode, courseIds, projectIds, careerGoals }. Skills
-// and project details are looked up on the server.
+// picked (REQ-RES-1): { mode, courseIds, projectIds, researchIds,
+// careerGoals }. Skills, project and research details are looked up on the
+// server.
 router.post("/generate", async (req, res) => {
   try {
     const parsed = parseResumeRequest(req.body);
@@ -30,7 +31,7 @@ router.post("/generate", async (req, res) => {
     if (input.sections.length === 0) {
       return res.status(400).json({
         error:
-          "No skills are listed for the selected classes yet. Pick other classes or add a project.",
+          "No skills are listed for the selected classes yet. Pick other classes or add a project or research.",
       });
     }
 
@@ -79,9 +80,9 @@ router.get("/options", async (req, res) => {
   }
 });
 
-// POST /resume/blocks { courseIds, projectIds, careerGoals }
-// One block of bullet points per course and project (REQ-RES-2). To
-// regenerate a single block, send just that course or project (REQ-RES-5).
+// POST /resume/blocks { courseIds, projectIds, researchIds, careerGoals }
+// One block of bullet points per course, project and research (REQ-RES-2).
+// To regenerate a single block, send just that one (REQ-RES-5).
 router.post("/blocks", async (req, res) => {
   try {
     const parsed = parseResumeRequest({ ...req.body, mode: "skills" });

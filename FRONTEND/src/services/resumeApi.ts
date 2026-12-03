@@ -3,11 +3,11 @@
 import { apiClient } from "./apiClient";
 import type { StudentProfile } from "../career/careerData";
 
-export type BlockKind = "course" | "project";
+export type BlockKind = "course" | "project" | "research";
 
 // One section of the resume as the server returns it.
 export interface GeneratedBlock {
-  key: string; // "course:12" or "project:3"
+  key: string; // "course:12", "project:3" or "research:5"
   kind: BlockKind;
   refId: number;
   heading: string;
@@ -36,6 +36,7 @@ export interface ResumeDraft {
 export interface BlocksRequest {
   courseIds: number[];
   projectIds: number[];
+  researchIds: number[];
   careerGoals: string[];
 }
 

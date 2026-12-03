@@ -17,6 +17,7 @@ import { roadmapRouter, milestonesRouter } from "./Routers/RoadmapRouter.js";
 import { assessmentRouter } from "./Routers/AssessmentRouter.js";
 import { skillReviewRouter } from "./Routers/SkillReviewRouter.js";
 import { studentProjectRouter } from "./Routers/StudentProjectRouter.js";
+import { studentResearchRouter } from "./Routers/StudentResearchRouter.js";
 
 // --- Middleware Imports ---
 import { RequireAdmin, RequireAuth } from "./Middleware/RequireAuth.js";
@@ -48,6 +49,7 @@ app.use("/api/milestones", RequireStudent, milestonesRouter);
 app.use("/api/assessment", RequireStudent, assessmentRouter);
 app.use("/api/reviews", RequireStudent, skillReviewRouter);
 app.use("/api/projects", RequireStudent, studentProjectRouter);
+app.use("/api/research", RequireStudent, studentResearchRouter);
 
 app.get("/health", (_req: Request, res: Response) => res.json({ ok: true }));
 
