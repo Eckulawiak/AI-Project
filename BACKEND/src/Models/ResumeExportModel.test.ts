@@ -118,3 +118,31 @@ test("the PDF renders", async () => {
   assert.equal(file.subarray(0, 5).toString(), "%PDF-");
   assert.ok(file.length > 1000);
 });
+
+test("both templates hold every saved bullet and heading", async () => {
+  const content = buildResumeContent(header, blocks);
+  for (const template of ["classic", "modern"] as const) {
+    const xml = strFromU8(
+      unzipSync(new Uint8Array(await renderResumeDocx(content, template)))["word/document.xml"]!,
+    );
+    const text = xml.replace(/<[^>]+>/g, "");
+    assert.ok(text.includes("Jordan Rivera"), template);
+    for (const s of content.sections)
+      for (const e of s.entries) for (const b of e.bullets) assert.ok(text.includes(b), `${template}: ${b}`);
+    const pdf = await renderResumePdf(content, template);
+    assert.equal(pdf.subarray(0, 5).toString(), "%PDF-", template);
+  }
+});
+
+test("the two templates look different", async () => {
+  const content = buildResumeContent(header, blocks);
+  const xml = async (t: "classic" | "modern") =>
+    strFromU8(unzipSync(new Uint8Array(await renderResumeDocx(content, t)))["word/document.xml"]!);
+  const classic = await xml("classic");
+  const modern = await xml("modern");
+  // Classic centers the name and uses uppercase titles; Modern doesn't
+  assert.ok(classic.includes('w:jc w:val="center"'));
+  assert.ok(!modern.includes('w:jc w:val="center"'));
+  assert.ok(classic.includes("PROJECTS") && !modern.includes("PROJECTS"));
+  assert.ok(modern.includes("FFB718"), "Modern uses the gold accent");
+});

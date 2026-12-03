@@ -58,7 +58,9 @@ function headingFor(section: ResumeSection) {
 // The prompt for one course or project. Only server-side data goes in: the
 // skills mapped to the course, or the student's own project, plus career
 // goals; never names, grades or ids.
-export function buildBlockPrompt(input: ResumeInput, section: ResumeSection) {
+// What the AI is told about one section: the course's mapped skills or the
+// student's own project or research, plus their career goals.
+function sectionContext(input: ResumeInput, section: ResumeSection) {
   let source: string;
   if (section.kind === "course") {
     const c = input.courses.find((x) => x.label === section.label)!;
@@ -83,10 +85,20 @@ export function buildBlockPrompt(input: ResumeInput, section: ResumeSection) {
           goals.length > 1 ? "these goals" : "this goal"
         }.\n`;
 
+  return `${source}\n${goalText}`;
+}
+
+// The student's own request for how to write it, placed before the rules so
+// the rules win if they disagree (it can't make the AI invent anything).
+export const studentRequest = (instructions?: string) =>
+  instructions
+    ? `\nThe student asked you to write it this way: "${instructions.replace(/"/g, "'")}"\nFollow that request as long as it doesn't break the rules below.\n`
+    : "";
+
+export function buildBlockPrompt(input: ResumeInput, section: ResumeSection, instructions?: string) {
   return `Act as a professional resume writer.
 
-${source}
-${goalText}
+${sectionContext(input, section)}${studentRequest(instructions)}
 Write ${section.kind === "course" ? "2 to 4" : "2 to 3"} resume bullet points for this ${
     section.kind
   }.
@@ -188,11 +200,15 @@ const ai = (prompt: string, failures: AiFailure[], validate: (reply: string) => 
   });
 
 // One section: its own small prompt (REQ-RES-5 regenerate).
-async function generateOne(input: ResumeInput, section: ResumeSection): Promise<ResumeBlock> {
+async function generateOne(
+  input: ResumeInput,
+  section: ResumeSection,
+  instructions?: string,
+): Promise<ResumeBlock> {
   const block = blockFor(section);
   let bullets: string[] = [];
   const failures: AiFailure[] = [];
-  const text = await ai(buildBlockPrompt(input, section), failures, (reply) => {
+  const text = await ai(buildBlockPrompt(input, section, instructions), failures, (reply) => {
     bullets = parseBullets(reply);
     if (bullets.length === 0) throw new Error("No bullet points in the reply");
   });
@@ -235,7 +251,7 @@ export async function generateBlocks(
     input.sections.length === 0
       ? []
       : input.sections.length === 1
-        ? [await generateOne(input, input.sections[0]!)]
+        ? [await generateOne(input, input.sections[0]!, request.instructions)]
         : await generateMany(input);
 
   const generated = new Set(blocks.map((b) => b.key));

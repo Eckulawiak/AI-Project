@@ -17,6 +17,7 @@ export const RESUME_LIMITS = {
   maxResearch: 10,
   maxGoals: 3,
   goal: 150, // same limit as the career goal on the assessment profile
+  instructions: 200, // the student's own wording request on a regenerate
 };
 
 export type ResumeRequest = {
@@ -25,6 +26,9 @@ export type ResumeRequest = {
   projectIds: number[];
   researchIds: number[];
   careerGoals: string[];
+  // how the student wants it written, e.g. "shorter, focus on teamwork";
+  // only sent when regenerating one section or bullet
+  instructions?: string;
 };
 
 // One headed section of the AI output. The label is the header the AI is
@@ -88,6 +92,16 @@ export function parseResumeRequest(
   if (courses.ids!.length === 0 && projects.ids!.length === 0 && research.ids!.length === 0)
     return { error: "Select at least one class, project or research." };
 
+  if (b.instructions != null && typeof b.instructions !== "string")
+    return { error: "Instructions must be text." };
+  const rawInstructions = String(b.instructions ?? "").replace(/\s+/g, " ").trim();
+  if (rawInstructions.length > RESUME_LIMITS.instructions)
+    return {
+      error: `Keep your instructions under ${RESUME_LIMITS.instructions} characters.`,
+    };
+  // grades and personal identifiers are removed like any other student text
+  const instructions = redactSensitive(rawInstructions);
+
   return {
     request: {
       mode,
@@ -95,6 +109,7 @@ export function parseResumeRequest(
       projectIds: projects.ids!,
       researchIds: research.ids!,
       careerGoals,
+      ...(instructions ? { instructions } : {}),
     },
   };
 }

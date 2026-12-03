@@ -41,10 +41,22 @@ export interface BlocksRequest {
   projectIds: number[];
   researchIds: number[];
   careerGoals: string[];
+  // the student's own instructions, when regenerating one section
+  instructions?: string;
+}
+
+// The name and contact line at the top of the resume templates.
+export interface ResumeHeader {
+  name: string;
+  email: string;
+  major: string | null;
+  school: string | null;
 }
 
 export const getResumeOptions = () =>
-  apiClient<{ profile: StudentProfile; completedCourseIds: number[] }>("/api/resume/options");
+  apiClient<{ profile: StudentProfile; completedCourseIds: number[]; header?: ResumeHeader }>(
+    "/api/resume/options",
+  );
 
 // All new sections at once, or a single one to regenerate it.
 export const generateBlocks = (body: BlocksRequest) =>
@@ -86,6 +98,12 @@ export const setReviewed = (reviewed: boolean, updatedAt: string | null) =>
 
 export type ExportFormat = "pdf" | "docx";
 
-// Download the saved, reviewed resume (REQ-RES-6).
-export const downloadResume = (format: ExportFormat) =>
-  apiDownload(`/api/resume/export?format=${format}`, `Resume.${format}`);
+// The two layouts a resume can be placed into (REQ-RES-3).
+export type ResumeTemplate = "classic" | "modern";
+
+// Download the saved, reviewed resume in the chosen template (REQ-RES-6).
+export const downloadResume = (format: ExportFormat, template: ResumeTemplate) =>
+  apiDownload(
+    `/api/resume/export?format=${format}&template=${template}`,
+    `Resume.${format}`,
+  );

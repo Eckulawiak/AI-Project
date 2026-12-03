@@ -15,7 +15,14 @@ import {
   saveDraft,
   setReviewed,
 } from "../Models/ResumeDraftModel.js";
-import { EXPORT_TYPES, exportResume, type ExportFormat } from "../Models/ResumeExportModel.js";
+import {
+  EXPORT_TYPES,
+  RESUME_TEMPLATES,
+  exportResume,
+  getResumeHeader,
+  type ExportFormat,
+  type ResumeTemplate,
+} from "../Models/ResumeExportModel.js";
 import { getCourseHistory, getStudentProfile } from "../Models/RoadmapModel.js";
 import { completeWithFallback } from "../Utils/openRouter.js";
 
@@ -75,22 +82,25 @@ router.post("/generate", async (req, res) => {
 router.get("/options", async (req, res) => {
   try {
     const studentId = req.user!.userId;
-    const [profile, history] = await Promise.all([
+    const [profile, history, header] = await Promise.all([
       getStudentProfile(studentId),
       getCourseHistory(studentId),
+      getResumeHeader(studentId),
     ]);
     const completedCourseIds = [...history]
       .filter(([, status]) => status === "COMPLETED")
       .map(([id]) => id);
-    res.json({ profile, completedCourseIds });
+    // header: the name and contact line the resume templates show
+    res.json({ profile, completedCourseIds, header });
   } catch (e) {
     res.status(500).json({ error: errorMessage(e) });
   }
 });
 
-// POST /resume/blocks { courseIds, projectIds, researchIds, careerGoals }
+// POST /resume/blocks { courseIds, projectIds, researchIds, careerGoals, instructions? }
 // One block of bullet points per course, project and research (REQ-RES-2).
-// To regenerate a single block, send just that one (REQ-RES-5).
+// To regenerate a single block, send just that one (REQ-RES-5), optionally
+// with the student's own instructions for how to write it.
 router.post("/blocks", async (req, res) => {
   try {
     const parsed = parseResumeRequest({ ...req.body, mode: "skills" });
@@ -151,14 +161,22 @@ router.put("/draft/review", async (req, res) => {
   }
 });
 
-// GET /resume/export?format=pdf|docx -> the saved, reviewed resume as a
+// GET /resume/export?format=pdf|docx&template=classic|modern -> the saved, reviewed resume as a
 // file download (REQ-RES-6). 409 with the reason if it isn't reviewed yet.
 router.get("/export", async (req, res) => {
   const format = req.query.format;
   if (format !== "pdf" && format !== "docx")
     return res.status(400).json({ error: "format must be pdf or docx." });
+  // the template the student picked (REQ-RES-3); Classic if none
+  const template = req.query.template ?? "classic";
+  if (!RESUME_TEMPLATES.includes(template as ResumeTemplate))
+    return res.status(400).json({ error: `template must be ${RESUME_TEMPLATES.join(" or ")}.` });
   try {
-    const result = await exportResume(req.user!.userId, format as ExportFormat);
+    const result = await exportResume(
+      req.user!.userId,
+      format as ExportFormat,
+      template as ResumeTemplate,
+    );
     if ("blocked" in result) return res.status(409).json({ error: result.blocked });
     res.setHeader("Content-Type", EXPORT_TYPES[format as ExportFormat]);
     res.setHeader("Content-Disposition", `attachment; filename="${result.fileName}"`);

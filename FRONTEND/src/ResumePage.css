@@ -302,6 +302,54 @@
   gap: 0.4rem;
 }
 
+.rp-bullet-delete {
+  margin-top: 0.1rem;
+}
+
+/* Export on each bullet */
+.rp-ctl {
+  flex: none;
+  margin-top: 0.15rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #131d43;
+  background: #f4f6fb;
+  border: 1px solid #e1e4ee;
+  border-radius: 8px;
+  padding: 0.3rem 0.6rem;
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.rp-ctl:hover:not(:disabled) {
+  background: #e8ecf6;
+}
+
+.rp-ctl.primary {
+  background: #131d43;
+  border-color: #131d43;
+  color: #ffb718;
+}
+
+.rp-ctl.primary:hover:not(:disabled) {
+  background: #1e2a5a;
+}
+
+.rp-ctl:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.rp-ctl:focus-visible {
+  outline: 2px solid #ffb718;
+  outline-offset: 1px;
+}
+
 .rp-dot {
   color: #131d43;
   line-height: 1.9;
@@ -360,6 +408,289 @@
 
   .rp-edited {
     display: none;
+  }
+
+  /* Export shows its icon only, with a thumb-sized target */
+  .rp-ctl-label {
+    display: none;
+  }
+
+  .rp-ctl,
+  .rp-bullet-delete {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* --- templates (REQ-RES-3) --- */
+.rt-panel {
+  margin-top: 1.5rem;
+}
+
+.rt-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin: 0.75rem 0 1.25rem;
+}
+
+.rt-choice {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  border: 2px solid #e1e4ee;
+  border-radius: 12px;
+  padding: 0.75rem;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.rt-choice input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.rt-choice.selected {
+  border-color: #131d43;
+  background: #f6f8fd;
+}
+
+.rt-choice:focus-within {
+  outline: 2px solid #ffb718;
+  outline-offset: 2px;
+}
+
+.rt-choice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  font-size: 0.85rem;
+  color: #4b5563;
+}
+
+.rt-choice-text strong {
+  color: #131d43;
+  font-size: 0.95rem;
+}
+
+/* the little page drawing in each choice */
+.rt-thumb {
+  flex: none;
+  width: 58px;
+  height: 74px;
+  border: 1px solid #d6dae6;
+  border-radius: 4px;
+  background: #ffffff;
+  padding: 7px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rt-thumb span {
+  display: block;
+  border-radius: 1px;
+}
+
+.rt-thumb-name {
+  height: 5px;
+  width: 60%;
+  background: #131d43;
+}
+
+.rt-thumb-contact {
+  height: 2px;
+  width: 75%;
+  background: #c3c8d6;
+}
+
+.rt-thumb-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+}
+
+.rt-thumb-title {
+  height: 3px;
+  width: 45%;
+  background: #131d43;
+}
+
+.rt-thumb-line {
+  height: 2px;
+  width: 100%;
+  background: #d6dae6;
+}
+
+.rt-thumb-line.short {
+  width: 70%;
+}
+
+.rt-thumb-classic {
+  align-items: center;
+}
+
+.rt-thumb-classic .rt-thumb-section {
+  width: 100%;
+}
+
+.rt-thumb-classic .rt-thumb-title {
+  width: 100%;
+  height: 1px;
+  margin-top: 2px;
+}
+
+.rt-thumb-modern .rt-thumb-contact {
+  border-bottom: 2px solid #ffb718;
+  height: 4px;
+  background: transparent;
+  border-top: 2px solid #c3c8d6;
+}
+
+.rt-thumb-modern .rt-thumb-title {
+  border-left: 2px solid #ffb718;
+}
+
+/* the preview: a page in the chosen layout */
+.rt-preview-wrap {
+  background: #eef0f5;
+  border-radius: 12px;
+  padding: 1rem;
+  overflow-x: auto;
+}
+
+.rt-preview-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #6b7280;
+  margin: 0 0 0.6rem;
+}
+
+.rt-paper {
+  max-width: 680px;
+  margin: 0 auto;
+  background: #ffffff;
+  box-shadow: 0 2px 10px rgba(19, 29, 67, 0.12);
+  padding: 2rem 2.25rem;
+  color: #111827;
+  font-family: Helvetica, Arial, sans-serif;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.rt-paper p {
+  margin: 0;
+}
+
+.rt-name {
+  font-weight: 700;
+  color: #131d43;
+}
+
+.rt-contact {
+  color: #4b5563;
+  margin-top: 0.3rem !important;
+}
+
+.rt-section {
+  margin-top: 1rem;
+}
+
+.rt-section-title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #131d43;
+  margin: 0 0 0.4rem;
+}
+
+.rt-entry {
+  margin-bottom: 0.5rem;
+}
+
+.rt-entry-heading {
+  font-weight: 700;
+}
+
+.rt-detail {
+  color: #4b5563;
+}
+
+.rt-bullets {
+  margin: 0.15rem 0 0;
+  padding-left: 1.1rem;
+}
+
+.rt-bullets li {
+  margin-top: 0.1rem;
+}
+
+/* Classic: centered header, uppercase titles over a navy rule */
+.rt-classic .rt-header {
+  text-align: center;
+}
+
+.rt-classic .rt-name {
+  font-size: 1.5rem;
+}
+
+.rt-classic .rt-section-title {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  border-bottom: 1px solid #131d43;
+  padding-bottom: 0.15rem;
+}
+
+/* Modern: left-aligned name over a gold accent, titles with a gold bar */
+.rt-modern .rt-name {
+  font-size: 1.7rem;
+  line-height: 1.15;
+}
+
+.rt-modern .rt-header::after {
+  content: "";
+  display: block;
+  width: 64px;
+  height: 3px;
+  background: #ffb718;
+  margin-top: 0.7rem;
+}
+
+.rt-modern .rt-section-title {
+  font-size: 0.9rem;
+  border-left: 3px solid #ffb718;
+  padding-left: 0.5rem;
+}
+
+.rt-modern .rt-entry-heading {
+  color: #131d43;
+}
+
+.rt-modern .rt-bullets {
+  list-style: none;
+  padding-left: 0.6rem;
+}
+
+.rt-modern .rt-bullets li::before {
+  content: "– ";
+}
+
+@media (max-width: 600px) {
+  .rt-choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rt-preview-wrap {
+    padding: 0.5rem;
+  }
+
+  .rt-paper {
+    padding: 1.1rem 1rem;
+    font-size: 0.78rem;
   }
 }
 
@@ -484,4 +815,125 @@
 .rp-conflict-btns .btn-export {
   font-size: 0.85rem;
   padding: 0.4rem 0.9rem;
+}
+
+/* --- Regenerate pop-up: the student's own instructions --- */
+.rg-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
+  background: rgba(19, 29, 67, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px))
+    max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+}
+
+.rg-dialog {
+  width: 100%;
+  max-width: 520px;
+  max-height: 100%;
+  overflow-y: auto;
+  background: #ffffff;
+  border-radius: 16px;
+  padding: 1.4rem 1.5rem;
+  box-shadow: 0 18px 50px rgba(19, 29, 67, 0.3);
+  text-align: left;
+}
+
+.rg-title {
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: #131d43;
+  margin: 0 0 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.rg-label {
+  display: block;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: #131d43;
+  margin-bottom: 0.4rem;
+}
+
+.rg-optional {
+  font-weight: 400;
+  color: #6b7280;
+}
+
+.rg-input {
+  width: 100%;
+  resize: vertical;
+  min-height: 4.5rem;
+}
+
+.rg-count {
+  text-align: right;
+  font-size: 0.75rem;
+  color: #6b7280;
+  margin: 0.2rem 0 0.5rem;
+}
+
+.rg-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.rg-chip {
+  font: inherit;
+  font-size: 0.8rem;
+  color: #131d43;
+  background: #f4f6fb;
+  border: 1px solid #e1e4ee;
+  border-radius: 999px;
+  padding: 0.3rem 0.7rem;
+  cursor: pointer;
+}
+
+.rg-chip:hover {
+  background: #fff1cc;
+  border-color: #ffb718;
+}
+
+.rg-chip:focus-visible {
+  outline: 2px solid #ffb718;
+  outline-offset: 1px;
+}
+
+.rg-note {
+  margin: 0.9rem 0 0;
+}
+
+.rg-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1.1rem;
+}
+
+.rg-go {
+  padding: 0.5rem 1.4rem;
+}
+
+@media (max-width: 600px) {
+  .rg-scrim {
+    align-items: flex-end;
+  }
+
+  .rg-dialog {
+    border-radius: 16px 16px 0 0;
+    padding: 1.2rem 1rem;
+  }
+
+  .rg-chip {
+    min-height: 40px;
+  }
+
+  .rg-actions button {
+    flex: 1;
+    min-height: 44px;
+  }
 }

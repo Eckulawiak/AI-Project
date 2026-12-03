@@ -167,3 +167,22 @@ Hope this helps!`;
   // a section the reply skipped is missing, so the page offers a Retry
   assert.equal(found.has("SER 340"), false);
 });
+
+test("the student's own instructions go into the prompt, before the rules", () => {
+  const block = buildBlockPrompt(input, input.sections[0]!, "focus on teamwork");
+  assert.ok(block.includes('The student asked you to write it this way: "focus on teamwork"'));
+  assert.ok(block.indexOf("focus on teamwork") < block.indexOf("Never invent"), "rules come last");
+  // no instructions, no extra line
+  assert.ok(!buildBlockPrompt(input, input.sections[0]!).includes("The student asked"));
+});
+
+test("instructions are limited and scrubbed like other student text", () => {
+  const ok = parseResumeRequest({ courseIds: [1], instructions: "  mention   my GPA 3.9 and email jo@qu.edu " });
+  assert.ok("request" in ok);
+  const text = (ok as any).request.instructions as string;
+  assert.deepEqual(findSensitive(text), []);
+  assert.ok(text.startsWith("mention my"));
+  assert.ok("error" in parseResumeRequest({ courseIds: [1], instructions: "x".repeat(201) }));
+  assert.ok("error" in parseResumeRequest({ courseIds: [1], instructions: 42 }));
+  assert.equal((parseResumeRequest({ courseIds: [1], instructions: "   " }) as any).request.instructions, undefined);
+});
