@@ -168,29 +168,21 @@ Hope this helps!`;
   assert.equal(found.has("SER 340"), false);
 });
 
-test("regenerating one bullet sends only its section, the bullet and its neighbors", () => {
-  const { buildBulletPrompt } = ResumeBlocks;
-  const prompt = buildBulletPrompt(
-    input,
-    input.sections[1]!,
-    "Built a budgeting app in React",
-    ["Stored data in Supabase"],
-  );
-  assert.ok(prompt.includes("Budget App"));
-  assert.ok(prompt.includes("It replaces this bullet point:\n- Built a budgeting app in React"));
-  assert.ok(prompt.includes("- Stored data in Supabase"));
-  assert.ok(prompt.includes("Write ONE new resume bullet point"));
-  // other sections are not sent
-  assert.ok(!prompt.includes("SER 491") && !prompt.includes("Sleep and Study Habits"));
+test("the student's own instructions go into the prompt, before the rules", () => {
+  const block = buildBlockPrompt(input, input.sections[0]!, "focus on teamwork");
+  assert.ok(block.includes('The student asked you to write it this way: "focus on teamwork"'));
+  assert.ok(block.indexOf("focus on teamwork") < block.indexOf("Never invent"), "rules come last");
+  // no instructions, no extra line
+  assert.ok(!buildBlockPrompt(input, input.sections[0]!).includes("The student asked"));
 });
 
-test("a bullet the student typed is scrubbed before it reaches the AI", () => {
-  const { buildBulletPrompt } = ResumeBlocks;
-  const body = buildOpenRouterBody(
-    "test/model",
-    buildBulletPrompt(input, input.sections[1]!, "Earned an A and kept a GPA of 3.9", [
-      "Emailed jo@qu.edu weekly",
-    ]),
-  );
-  assert.deepEqual(findSensitive(JSON.stringify(body)), []);
+test("instructions are limited and scrubbed like other student text", () => {
+  const ok = parseResumeRequest({ courseIds: [1], instructions: "  mention   my GPA 3.9 and email jo@qu.edu " });
+  assert.ok("request" in ok);
+  const text = (ok as any).request.instructions as string;
+  assert.deepEqual(findSensitive(text), []);
+  assert.ok(text.startsWith("mention my"));
+  assert.ok("error" in parseResumeRequest({ courseIds: [1], instructions: "x".repeat(201) }));
+  assert.ok("error" in parseResumeRequest({ courseIds: [1], instructions: 42 }));
+  assert.equal((parseResumeRequest({ courseIds: [1], instructions: "   " }) as any).request.instructions, undefined);
 });

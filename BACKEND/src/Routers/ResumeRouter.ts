@@ -6,11 +6,7 @@ import {
   loadResumeInput,
   parseResumeRequest,
 } from "../Models/ResumeInputModel.js";
-import {
-  BULLET_LIMITS,
-  generateBlocks,
-  regenerateBullet,
-} from "../Models/ResumeBlocksModel.js";
+import { generateBlocks } from "../Models/ResumeBlocksModel.js";
 import {
   DraftConflict,
   ReviewError,
@@ -101,9 +97,10 @@ router.get("/options", async (req, res) => {
   }
 });
 
-// POST /resume/blocks { courseIds, projectIds, researchIds, careerGoals }
+// POST /resume/blocks { courseIds, projectIds, researchIds, careerGoals, instructions? }
 // One block of bullet points per course, project and research (REQ-RES-2).
-// To regenerate a single block, send just that one (REQ-RES-5).
+// To regenerate a single block, send just that one (REQ-RES-5), optionally
+// with the student's own instructions for how to write it.
 router.post("/blocks", async (req, res) => {
   try {
     const parsed = parseResumeRequest({ ...req.body, mode: "skills" });
@@ -113,47 +110,6 @@ router.post("/blocks", async (req, res) => {
   } catch (e) {
     console.error("Resume block generation failed:", e);
     res.status(500).json({ error: "Couldn't generate bullet points. Try again." });
-  }
-});
-
-// POST /resume/bullet { kind, refId, current, others, careerGoals }
-// A new version of one bullet point (REQ-RES-3 "Regenerate suggestion").
-// Only that section's course, project or research is sent, with the
-// bullet being replaced and the others in its section so the new one
-// differs. Nothing is saved; the page puts it in place.
-router.post("/bullet", async (req, res) => {
-  const { kind, refId, current, others } = req.body ?? {};
-  if (kind !== "course" && kind !== "project" && kind !== "research")
-    return res.status(400).json({ error: "kind must be course, project or research." });
-  const id = Number(refId);
-  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid refId." });
-  if (current != null && typeof current !== "string")
-    return res.status(400).json({ error: "current must be text." });
-  if (others != null && (!Array.isArray(others) || others.some((o: unknown) => typeof o !== "string")))
-    return res.status(400).json({ error: "others must be a list of text." });
-  if (String(current ?? "").length > BULLET_LIMITS.text || (others ?? []).length > BULLET_LIMITS.others)
-    return res.status(400).json({ error: "That section has too much text to send." });
-
-  const parsed = parseResumeRequest({
-    mode: "skills",
-    courseIds: kind === "course" ? [id] : [],
-    projectIds: kind === "project" ? [id] : [],
-    researchIds: kind === "research" ? [id] : [],
-    careerGoals: req.body?.careerGoals ?? [],
-  });
-  if ("error" in parsed) return res.status(400).json({ error: parsed.error });
-  try {
-    const result = await regenerateBullet(
-      req.user!.userId,
-      parsed.request,
-      String(current ?? ""),
-      (others ?? []) as string[],
-    );
-    if ("error" in result) return res.status(502).json(result);
-    res.json(result);
-  } catch (e) {
-    console.error("Bullet regeneration failed:", e);
-    res.status(500).json({ error: "Couldn't write a new bullet point. Try again." });
   }
 });
 

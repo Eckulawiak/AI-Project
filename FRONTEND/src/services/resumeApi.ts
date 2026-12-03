@@ -41,6 +41,8 @@ export interface BlocksRequest {
   projectIds: number[];
   researchIds: number[];
   careerGoals: string[];
+  // the student's own instructions, when regenerating one section
+  instructions?: string;
 }
 
 // The name and contact line at the top of the resume templates.
@@ -59,20 +61,6 @@ export const getResumeOptions = () =>
 // All new sections at once, or a single one to regenerate it.
 export const generateBlocks = (body: BlocksRequest) =>
   apiClient<{ blocks: GeneratedBlock[] }>("/api/resume/blocks", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
-
-// A new version of one bullet point (REQ-RES-3). Only that section is
-// sent, with the bullet being replaced and the others in its section.
-export const regenerateBullet = (body: {
-  kind: BlockKind;
-  refId: number;
-  current: string;
-  others: string[];
-  careerGoals: string[];
-}) =>
-  apiClient<{ bullet: string }>("/api/resume/bullet", {
     method: "POST",
     body: JSON.stringify(body),
   });

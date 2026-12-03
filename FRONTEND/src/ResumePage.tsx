@@ -6,9 +6,9 @@
 // change, when the tab is hidden and as the page closes. Until the server
 // has them they're also kept on this device and restored on the next visit,
 // so closing the browser or an expired login loses nothing.
-// Each bullet is its own block with Edit, Save, Export and Regenerate
-// suggestion controls, and once there are bullet points the student picks
-// one of two templates to place them into (REQ-RES-3).
+// Each bullet has an Export button; Regenerate on a section opens a pop-up
+// where the student can say how to rewrite it. Once there are bullet points
+// the student picks one of two templates to place them into (REQ-RES-3).
 // Grades and personal identifiers are stripped on the server (REQ-RES-8).
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -17,6 +17,7 @@ import Footer from "./footer";
 import ResumeEntries from "./components/ResumeEntries";
 import CareerGoalsInput from "./components/CareerGoalsInput";
 import BulletBlock from "./components/BulletBlock";
+import RegeneratePrompt from "./components/RegeneratePrompt";
 import ResumeTemplatePicker from "./components/ResumeTemplatePicker";
 import { TEMPLATES } from "./career/resumeTemplates";
 import { apiClient } from "./services/apiClient";
@@ -27,7 +28,6 @@ import {
   generateBlocks,
   getDraft,
   getResumeOptions,
-  regenerateBullet,
   saveDraft,
   saveDraftOnExit,
   savedElsewhere,
@@ -56,9 +56,6 @@ interface UiBullet {
   id: number;
   text: string;
   edited: boolean;
-  // a new suggestion for this bullet is being written, or failed
-  busy?: boolean;
-  error?: string;
 }
 interface UiBlock {
   key: string;
@@ -68,6 +65,8 @@ interface UiBlock {
   bullets: UiBullet[];
   status: BlockStatus;
   error?: string;
+  // what the student last asked for when regenerating it, reused by Retry
+  instructions?: string;
 }
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -186,6 +185,8 @@ const ResumePage: React.FC = () => {
   // edits started: autosave stops until the student picks a version
   const [conflict, setConflict] = useState<ResumeDraft | null>(null);
   const [copied, setCopied] = useState(false);
+  // the section whose Regenerate pop-up is open
+  const [promptFor, setPromptFor] = useState<string | null>(null);
 
   // review and export (REQ-SAFE-3, REQ-RES-6)
   const [reviewedAt, setReviewedAt] = useState<string | null>(null);
@@ -359,16 +360,22 @@ const ResumePage: React.FC = () => {
   };
 
   // --- regenerate or retry one block: only that block is sent (REQ-RES-5) ---
-  const regenerate = async (key: string) => {
+  // instructions: how the student wants it written, from the pop-up
+  const regenerate = async (key: string, instructions = "") => {
     const target = blocks.find((b) => b.key === key);
     if (!target) return;
-    setBlocks((bs) => bs.map((b) => (b.key === key ? { ...b, status: "loading", error: undefined } : b)));
+    setBlocks((bs) =>
+      bs.map((b) =>
+        b.key === key ? { ...b, status: "loading", error: undefined, instructions } : b,
+      ),
+    );
     try {
       const { blocks: made } = await generateBlocks({
         courseIds: target.kind === "course" ? [target.refId] : [],
         projectIds: target.kind === "project" ? [target.refId] : [],
         researchIds: target.kind === "research" ? [target.refId] : [],
         careerGoals: careerGoals(),
+        ...(instructions ? { instructions } : {}),
       });
       const g = made.find((x) => x.key === key);
       setBlocks((bs) =>
@@ -377,7 +384,7 @@ const ResumePage: React.FC = () => {
           if (!g) return { ...b, status: "error", error: "Couldn't generate bullet points. Try again." };
           // A failed regenerate keeps the bullets the student already had.
           if (g.error) return { ...b, status: b.bullets.length ? "ready" : "error", error: g.error };
-          return fromServer(g, b.heading);
+          return { ...fromServer(g, b.heading), instructions };
         }),
       );
     } catch (e) {
@@ -402,33 +409,6 @@ const ResumePage: React.FC = () => {
     updateBlock(key, (b) => ({ ...b, bullets: b.bullets.filter((x) => x.id !== id) }));
   const addBullet = (key: string) =>
     updateBlock(key, (b) => ({ ...b, bullets: [...b.bullets, bullet("", true)] }));
-  const setBullet = (key: string, id: number, patch: Partial<UiBullet>) =>
-    updateBlock(key, (b) => ({
-      ...b,
-      bullets: b.bullets.map((x) => (x.id === id ? { ...x, ...patch } : x)),
-    }));
-
-  // REQ-RES-3: a new version of one bullet; the rest of the section stays.
-  const regenerateOne = async (key: string, id: number) => {
-    const b = blocks.find((x) => x.key === key);
-    const target = b?.bullets.find((x) => x.id === id);
-    if (!b || !target) return;
-    setBullet(key, id, { busy: true, error: undefined });
-    try {
-      const { bullet: fresh } = await regenerateBullet({
-        kind: b.kind,
-        refId: b.refId,
-        current: tidy(target.text),
-        others: b.bullets.filter((x) => x.id !== id).map((x) => tidy(x.text)).filter(Boolean),
-        careerGoals: careerGoals(),
-      });
-      setBullet(key, id, { text: fresh, edited: false, busy: false, error: undefined });
-    } catch (e) {
-      // the bullet the student had stays
-      setBullet(key, id, { busy: false, error: errorText(e) });
-    }
-  };
-
   // Export one bullet: copy it to paste anywhere. True when it worked.
   const exportBullet = async (text: string) => {
     try {
@@ -439,9 +419,6 @@ const ResumePage: React.FC = () => {
       return false;
     }
   };
-
-  // "Save" on a bullet: save the resume now, once this render's edits are in.
-  const [saveRequest, setSaveRequest] = useState(0);
 
   const removeBlock = (key: string) => setBlocks((bs) => bs.filter((b) => b.key !== key));
   const moveBlock = (key: string, by: -1 | 1) =>
@@ -512,10 +489,6 @@ const ResumePage: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [draftKey, dirty, anyLoading, saving, draftLoaded, retryTick, conflict, save]);
 
-  useEffect(() => {
-    if (saveRequest > 0) void save();
-  }, [saveRequest, save]);
-
   // Keep unsaved edits on this device until the server has them.
   useEffect(() => {
     if (!draftLoaded) return;
@@ -566,12 +539,6 @@ const ResumePage: React.FC = () => {
     rewrittenRef.current = null;
     setConflict(null);
   };
-
-  // Which bullets the saved resume already has, per section.
-  const savedTexts = useMemo(
-    () => new Map(savedBlocks.map((b) => [b.key, new Set(b.bullets.map((x) => tidy(x.text)))])),
-    [savedBlocks],
-  );
 
   // --- review and export: always of the saved resume ---
   const savedBullets = savedBlocks.reduce((n, b) => n + b.bullets.length, 0);
@@ -975,8 +942,8 @@ const ResumePage: React.FC = () => {
                       type="button"
                       className="rp-text-btn"
                       disabled={b.status === "loading"}
-                      title="Write new bullet points for this section only. Your edits here are replaced."
-                      onClick={() => regenerate(b.key)}
+                      title="Write new bullet points for this section only. You can say how you want them written."
+                      onClick={() => setPromptFor(b.key)}
                     >
                       <i className="bi bi-arrow-clockwise" aria-hidden="true" /> Regenerate
                     </button>
@@ -1005,7 +972,11 @@ const ResumePage: React.FC = () => {
                     <span>
                       <i className="bi bi-exclamation-circle" aria-hidden="true" /> {b.error}
                     </span>
-                    <button type="button" className="rp-text-btn" onClick={() => regenerate(b.key)}>
+                    <button
+                      type="button"
+                      className="rp-text-btn"
+                      onClick={() => regenerate(b.key, b.instructions)}
+                    >
                       Retry
                     </button>
                   </div>
@@ -1021,13 +992,8 @@ const ResumePage: React.FC = () => {
                         section={b.heading}
                         text={x.text}
                         edited={x.edited}
-                        saved={savedTexts.get(b.key)?.has(tidy(x.text)) ?? false}
-                        regenerating={!!x.busy}
-                        error={x.error}
                         onChange={(text) => editBullet(b.key, x.id, text)}
-                        onSave={() => setSaveRequest((n) => n + 1)}
                         onExport={() => exportBullet(x.text)}
-                        onRegenerate={() => regenerateOne(b.key, x.id)}
                         onDelete={() => removeBullet(b.key, x.id)}
                       />
                     ))}
@@ -1054,6 +1020,23 @@ const ResumePage: React.FC = () => {
           />
         )}
       </main>
+
+      {promptFor &&
+        (() => {
+          const b = blocks.find((x) => x.key === promptFor);
+          if (!b) return null;
+          return (
+            <RegeneratePrompt
+              section={b.heading}
+              initial={b.instructions ?? ""}
+              onClose={() => setPromptFor(null)}
+              onRegenerate={(instructions) => {
+                setPromptFor(null);
+                void regenerate(b.key, instructions);
+              }}
+            />
+          );
+        })()}
 
       <Footer />
     </div>

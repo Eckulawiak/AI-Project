@@ -3,7 +3,6 @@
 // headers; "Regenerate" on one block re-sends only that course or project.
 // One request at a time keeps free models under their rate limits.
 import { completeWithFallback, type AiFailure } from "../Utils/openRouter.js";
-import { redactSensitive } from "../Utils/aiSafety.js";
 import {
   buildResumePrompt,
   entryLines,
@@ -89,10 +88,17 @@ function sectionContext(input: ResumeInput, section: ResumeSection) {
   return `${source}\n${goalText}`;
 }
 
-export function buildBlockPrompt(input: ResumeInput, section: ResumeSection) {
+// The student's own request for how to write it, placed before the rules so
+// the rules win if they disagree (it can't make the AI invent anything).
+export const studentRequest = (instructions?: string) =>
+  instructions
+    ? `\nThe student asked you to write it this way: "${instructions.replace(/"/g, "'")}"\nFollow that request as long as it doesn't break the rules below.\n`
+    : "";
+
+export function buildBlockPrompt(input: ResumeInput, section: ResumeSection, instructions?: string) {
   return `Act as a professional resume writer.
 
-${sectionContext(input, section)}
+${sectionContext(input, section)}${studentRequest(instructions)}
 Write ${section.kind === "course" ? "2 to 4" : "2 to 3"} resume bullet points for this ${
     section.kind
   }.
@@ -194,11 +200,15 @@ const ai = (prompt: string, failures: AiFailure[], validate: (reply: string) => 
   });
 
 // One section: its own small prompt (REQ-RES-5 regenerate).
-async function generateOne(input: ResumeInput, section: ResumeSection): Promise<ResumeBlock> {
+async function generateOne(
+  input: ResumeInput,
+  section: ResumeSection,
+  instructions?: string,
+): Promise<ResumeBlock> {
   const block = blockFor(section);
   let bullets: string[] = [];
   const failures: AiFailure[] = [];
-  const text = await ai(buildBlockPrompt(input, section), failures, (reply) => {
+  const text = await ai(buildBlockPrompt(input, section, instructions), failures, (reply) => {
     bullets = parseBullets(reply);
     if (bullets.length === 0) throw new Error("No bullet points in the reply");
   });
@@ -241,7 +251,7 @@ export async function generateBlocks(
     input.sections.length === 0
       ? []
       : input.sections.length === 1
-        ? [await generateOne(input, input.sections[0]!)]
+        ? [await generateOne(input, input.sections[0]!, request.instructions)]
         : await generateMany(input);
 
   const generated = new Set(blocks.map((b) => b.key));
@@ -257,72 +267,4 @@ export async function generateBlocks(
     }));
 
   return [...blocks, ...unmapped];
-}
-
-// ---------------------------------------------------------------------
-// One bullet (REQ-RES-3 "Regenerate suggestion"): a new version of a single
-// bullet point, different from the others already in its section.
-// ---------------------------------------------------------------------
-
-export const BULLET_LIMITS = { text: 400, others: 8 };
-
-// Student text bound for the AI: one line, grades and identifiers removed.
-const clean = (text: string) =>
-  redactSensitive(String(text ?? "").replace(/\s+/g, " ").trim()).slice(0, BULLET_LIMITS.text);
-
-const sameBullet = (a: string, b: string) =>
-  a.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() ===
-  b.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-
-export function buildBulletPrompt(
-  input: ResumeInput,
-  section: ResumeSection,
-  current: string,
-  others: string[],
-) {
-  const replacing = current ? `\nIt replaces this bullet point:\n- ${current}\n` : "";
-  const keep =
-    others.length > 0
-      ? `\nThese bullet points stay on the resume, so say something different from them:\n${others
-          .map((o) => `- ${o}`)
-          .join("\n")}\n`
-      : "";
-  return `Act as a professional resume writer.
-
-${sectionContext(input, section)}${replacing}${keep}
-Write ONE new resume bullet point for this ${section.kind}.
-
-Rules:
-- Start with "- " and a strong action verb.
-- Use only what is given above. Never invent employers, numbers, results or experience.
-- One sentence.
-- Return only the bullet line: no heading, no introduction, no markdown.
-`;
-}
-
-// A new bullet, or why there isn't one.
-export async function regenerateBullet(
-  studentId: number,
-  request: ResumeRequest,
-  current: string,
-  others: string[],
-): Promise<{ bullet: string } | { error: string }> {
-  const input = await loadResumeInput(studentId, request);
-  const section = input.sections[0];
-  if (!section)
-    return { error: "No skills are mapped to this class yet, so there's nothing to write about." };
-
-  const now = clean(current);
-  const keep = others.map(clean).filter(Boolean).slice(0, BULLET_LIMITS.others);
-  let bullet = "";
-  const failures: AiFailure[] = [];
-  const text = await ai(buildBulletPrompt(input, section, now, keep), failures, (reply) => {
-    const fresh = parseBullets(reply).find(
-      (b) => !(now && sameBullet(b, now)) && !keep.some((k) => sameBullet(b, k)),
-    );
-    if (!fresh) throw new Error("No new bullet point in the reply");
-    bullet = fresh;
-  });
-  if (text == null) return { error: failedMessage(failures) };
-  return { bullet };
 }
