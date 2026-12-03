@@ -316,6 +316,11 @@ const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
                 </div>
               </div>
 
+              <PasswordRequirements
+                password={password ?? ""}
+                className="mb-2"
+              />
+
               <div className="mb-3">
                 <input
                   type="password"
@@ -331,7 +336,6 @@ const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
                     {errors.password.message}
                   </div>
                 )}
-                <PasswordRequirements password={password ?? ""} />
               </div>
 
               <div className="mb-3">
