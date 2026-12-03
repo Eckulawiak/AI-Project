@@ -90,7 +90,12 @@ const contentKey = (blocks: DraftBlock[]) =>
     blocks.map((b) => [b.kind, b.refId, b.heading, b.bullets.map((x) => [x.text, x.edited])]),
   );
 
-// What gets saved, and what "unsaved changes" compares against.
+// What gets saved, and what "unsaved changes" compares against. Tidied
+// exactly as the server stores it (ResumeDraftModel.parseDraft): spaces and
+// line breaks inside a bullet become single spaces, and headings are
+// trimmed to 200 characters. Otherwise the saved copy would never match the
+// page and autosave would keep saving.
+const tidy = (text: string) => text.replace(/\s+/g, " ").trim();
 const toDraft = (blocks: UiBlock[]): DraftBlock[] =>
   blocks
     .filter((b) => b.status === "ready")
@@ -98,9 +103,9 @@ const toDraft = (blocks: UiBlock[]): DraftBlock[] =>
       key,
       kind,
       refId,
-      heading,
+      heading: heading.trim().slice(0, 200),
       bullets: bullets
-        .map((x) => ({ text: x.text.trim(), edited: x.edited }))
+        .map((x) => ({ text: tidy(x.text), edited: x.edited }))
         .filter((x) => x.text),
     }));
 
@@ -415,6 +420,9 @@ const ResumePage: React.FC = () => {
   const latest = useRef({ draft, dirty, draftLoaded });
   latest.current = { draft, dirty, draftLoaded };
   const savingRef = useRef(false);
+  // Content the server saved differently from how it was sent. Never sent
+  // again as is, so autosave can't loop; the next edit clears it.
+  const rewrittenRef = useRef<string | null>(null);
 
   const save = useCallback(async () => {
     if (savingRef.current || !latest.current.draftLoaded) return;
@@ -423,6 +431,8 @@ const ResumePage: React.FC = () => {
     const sending = latest.current.draft;
     try {
       const saved = await saveDraft(sending);
+      rewrittenRef.current =
+        contentKey(saved.blocks) === contentKey(sending) ? null : contentKey(sending);
       setSavedBlocks(saved.blocks);
       setSavedAt(saved.updatedAt);
       // the server clears the review when the content changed
@@ -447,6 +457,7 @@ const ResumePage: React.FC = () => {
   // Waits while sections are being written, and for a save in progress.
   useEffect(() => {
     if (!draftLoaded || !dirty || anyLoading || saving) return;
+    if (rewrittenRef.current === draftKey) return;
     const t = window.setTimeout(() => void save(), AUTOSAVE_DELAY_MS);
     return () => window.clearTimeout(t);
   }, [draftKey, dirty, anyLoading, saving, draftLoaded, retryTick, save]);
