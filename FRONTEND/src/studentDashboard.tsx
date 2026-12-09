@@ -395,7 +395,7 @@ const StudentDashboard: React.FC = () => {
         <section className="dashboard-title-block">
           <h1 className="dashboard-title">Student Dashboard</h1>
           <p className="dashboard-subtitle">
-            Your career services tools, all in one place.
+            Your Career Navigator tools, all in one place.
           </p>
         </section>
 

@@ -1,5 +1,6 @@
 import { supabase } from "../Database/supabaseClient.js";
 import { redactSensitive } from "./aiSafety.js";
+import { TIMEOUTS } from "./timeouts.js";
 
 // Server-side OpenRouter gateway with the same model cascade as the resume
 // generator (VITE_MODEL_ID_1 -> 2 -> 3). Returns null when every model
@@ -77,8 +78,8 @@ export async function completeWithFallback(
   prompt: string,
   {
     feature,
-    timeoutMs = 15000,
-    totalTimeoutMs,
+    timeoutMs = TIMEOUTS.aiModel,
+    totalTimeoutMs = TIMEOUTS.aiTotal,
     maxTokens,
     lightReasoning,
     failures,
@@ -124,10 +125,12 @@ export async function completeWithFallback(
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
         "HTTP-Referer": "http://localhost:3000",
-        "X-Title": "QU Career Services",
+        "X-Title": "QU Career Navigator",
       },
       body: JSON.stringify(buildOpenRouterBody(model, prompt, { maxTokens, lightReasoning })),
-      signal: AbortSignal.timeout(budget),
+      // AbortSignal.timeout only takes whole milliseconds; a fraction
+      // (e.g. 4999.5 ms) throws, and the model would fail without being tried
+      signal: AbortSignal.timeout(Math.max(1, Math.floor(budget))),
     }).catch((e: any) => {
       const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
       throw new AiError(e?.message ?? String(e), timedOut ? "timeout" : "error");
@@ -162,7 +165,8 @@ export async function completeWithFallback(
 
   for (const [i, model] of models.entries()) {
     // each model left gets a fair share of the time left
-    const share = Math.min(timeoutMs, remaining() / (models.length - i));
+    // (whole milliseconds: see attempt above)
+    const share = Math.floor(Math.min(timeoutMs, remaining() / (models.length - i)));
     if (share < 1000) break;
     const modelStarted = Date.now();
     try {

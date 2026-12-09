@@ -1,5 +1,6 @@
 import { completeWithFallback } from "../Utils/openRouter.js";
 import { CLASS_YEARS, isClassYear, type ClassYear } from "../Utils/progress.js";
+import { TIMEOUTS } from "../Utils/timeouts.js";
 
 // AI-suggested Skill, Certification and Internship milestones for a
 // student's roadmap. The only thing about the student sent to the model is
@@ -258,7 +259,8 @@ export async function suggestForCareerGoal(input: {
     {
       feature: "SKILL_SUGGEST",
       // The free models are slow and this answer is long JSON.
-      timeoutMs: 40000,
+      timeoutMs: TIMEOUTS.skillSuggestModel,
+      totalTimeoutMs: TIMEOUTS.skillSuggestTotal,
       validate: (t) => {
         parsed = parseSuggestions(t, input);
         if (parsed.length === 0) throw new Error("No usable suggestions");

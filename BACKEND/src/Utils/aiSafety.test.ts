@@ -98,3 +98,47 @@ test("the request actually sent to OpenRouter contains no grades or identifiers"
     globalThis.fetch = realFetch;
   }
 });
+
+// The Dec 6 test report's misses (P-15, P-19, P-21, P-22) and wrong changes
+// (S-10, S-11, S-12), plus other ways students write grades and details.
+test("grades and details in other formats are removed", () => {
+  const cases: Array<[string, string[]]> = [
+    ["Dean's list with a 3.8 GPA.", ["3.8"]],
+    ["Got a B+ in Calculus II.", ["B+"]],
+    ["Received a B- in Physics.", ["B-"]],
+    ["I received a 92 on the midterm.", ["92"]],
+    ["My grade in the course was an A.", ["was an A"]],
+    ["Grades: A, A-, B+", ["A", "B+"]],
+    ["Pulled a B+ grade in Organic Chemistry.", ["B+"]],
+    ["Finished the class with an A average.", ["A average"]],
+    ["Scored a 98 on the AP exam.", ["98"]],
+    ["My final grade was 94%.", ["94"]],
+    ["Kept a 3.92 cumulative GPA.", ["3.92"]],
+    ["Born on March 3, 2004.", ["2004"]],
+    ["DOB 01/02/2004", ["01/02/2004"]],
+    ["Lives at 275 Mount Carmel Avenue.", ["275 Mount Carmel"]],
+    ["Card 4111 1111 1111 1111", ["4111"]],
+  ];
+  for (const [text, gone] of cases) {
+    const clean = redactSensitive(text);
+    for (const value of gone)
+      assert.ok(!clean.includes(value), `"${value}" is still in "${clean}" (from "${text}")`);
+  }
+});
+
+test("normal resume text that looks like a grade is left alone", () => {
+  const ordinary = [
+    "Expect to have earned a B.S. by May 2027.",
+    "Earned a B.A. in Economics.",
+    "Tested checkout with order ID 4521 in the demo store.",
+    "Model reached a score of 88% accuracy on the test set.",
+    "Earned an AWS Cloud Practitioner certification.",
+    "Built a REST API in C++ and C# for CSC 340.",
+    "Made a C compiler for a class project.",
+    "Wrote unit tests for the grade calculator feature.",
+    "Tutored grade 10 students in algebra.",
+    "Received a 50% scholarship for leadership.",
+    "Kept 99.9% uptime over the semester.",
+  ];
+  for (const text of ordinary) assert.equal(redactSensitive(text), text);
+});

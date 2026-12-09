@@ -89,3 +89,57 @@ test("resume requests ask reasoning models to think briefly", () => {
   assert.deepEqual(body.reasoning, { effort: "low", exclude: true });
   assert.equal("reasoning" in buildOpenRouterBody("model/one", "prompt"), false);
 });
+
+// Test report G-04/G-08: a model's share of the time left can come out as a
+// fraction of a millisecond, which AbortSignal.timeout rejects. The model
+// must still be tried instead of failing instantly.
+test("a fractional time share still gives the model a try", async () => {
+  // 3001 ms shared by two models is 1500.5 ms each
+  const fake = fakeOpenRouter([() => reply("- Answered by the first model")]);
+  try {
+    const failures: string[] = [];
+    const text = await completeWithFallback("prompt", {
+      feature: "RESUME",
+      timeoutMs: 5000,
+      totalTimeoutMs: 3001,
+      failures: failures as never,
+    });
+    assert.equal(text, "- Answered by the first model");
+    assert.deepEqual(failures, []);
+  } finally {
+    fake.restore();
+  }
+});
+
+test("after the first model times out, the backup model answers", async () => {
+  // model/one never replies until the gateway gives up on it; model/two answers
+  const models: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url) !== process.env.OPEN_ROUTER_URL) return json(201, []);
+    const model = JSON.parse(String(init?.body)).model;
+    models.push(model);
+    if (model === "model/two") return reply("- Answered by the backup model");
+    return new Promise<Response>((_, reject) => {
+      const timer = setTimeout(() => reject(new Error("test hung")), 10000);
+      init?.signal?.addEventListener("abort", () => {
+        clearTimeout(timer);
+        reject(init.signal!.reason);
+      });
+    });
+  }) as typeof fetch;
+  try {
+    const failures: string[] = [];
+    const text = await completeWithFallback("prompt", {
+      feature: "RESUME",
+      timeoutMs: 1200,
+      totalTimeoutMs: 3001,
+      failures: failures as never,
+    });
+    assert.equal(text, "- Answered by the backup model");
+    assert.deepEqual(failures, ["timeout"]);
+    assert.deepEqual(models, ["model/one", "model/two"]);
+  } finally {
+    globalThis.fetch = real;
+  }
+});

@@ -6,7 +6,7 @@ import {
   hashPassword,
   validatePassword,
 } from "../Utils/password.js";
-import { signToken } from "../Utils/jwt.js";
+import { revokeToken, signToken } from "../Utils/jwt.js";
 import { getMajors } from "../Models/MajorsModel.js";
 import { findMajorByName } from "../Models/MajorModel.js";
 import nodemailer from "nodemailer";
@@ -92,6 +92,9 @@ export const login = async (req: Request, res: Response) => {
 };
 
 export const logout = async (req: Request, res: Response) => {
+  // the token stops working now, not when it expires (test report E-09)
+  const auth = req.headers.authorization;
+  if (auth?.startsWith("Bearer ")) revokeToken(auth.slice(7));
   const { user_id, email, user_type } = req.body;
   if (user_id && email && user_type) {
     try {
@@ -305,7 +308,7 @@ async function sendCodeEmail(
   });
 
   await transporter.sendMail({
-    from: `"QU Career Services" <${process.env.GMAIL_USER}>`,
+    from: `"QU Career Navigator" <${process.env.GMAIL_USER}>`,
     to: toEmail,
     subject,
     html: `
@@ -334,7 +337,7 @@ function sendVerificationEmail(toEmail: string, code: string): Promise<void> {
     subject: "Verify Your Email",
     heading: "Verify Your Email",
     intro:
-      "Use the code below to finish creating your QU Career Services account.",
+      "Use the code below to finish creating your QU Career Navigator account.",
     ignore:
       "If you didn't try to create an account, you can ignore this email.",
   });

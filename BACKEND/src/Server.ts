@@ -64,12 +64,29 @@ app.get("/health", (_req: Request, res: Response) => res.json({ ok: true }));
 const frontendDistPath = path.join(process.cwd(), "../FRONTEND/dist");
 app.use(express.static(frontendDistPath));
 
-app.get(/(.*)/, (req: Request, res: Response) => {
-  res.sendFile(path.join(frontendDistPath, "index.html"));
+// An API address that doesn't exist is a 404, not the website page
+// (test report E-48).
+app.use(["/api", "/courses"], (_req: Request, res: Response) => {
+  res.status(404).json({ error: "Not found" });
+});
+
+app.get(/(.*)/, (_req: Request, res: Response) => {
+  res.sendFile(path.join(frontendDistPath, "index.html"), (err) => {
+    // the website isn't built: say so without showing server file paths
+    if (err && !res.headersSent) res.status(404).json({ error: "Not found" });
+  });
 });
 
 // --- Error Handler ---
+// A body that isn't valid JSON is a 400 and one that is too large is a
+// 413, not a server error (test report E-45, E-46).
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  const type = (err as { type?: string } | null)?.type;
+  if (type === "entity.parse.failed")
+    return res.status(400).json({ error: "The request body isn't valid JSON." });
+  if (type === "entity.too.large")
+    return res.status(413).json({ error: "The request is too large." });
+  console.error(err);
   const msg = err instanceof Error ? err.message : "Internal server error";
   res.status(500).json({ error: msg });
 });

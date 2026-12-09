@@ -1,6 +1,7 @@
 import { supabase } from "../Database/supabaseClient.js";
 import { CLASS_YEARS, type ClassYear } from "../Utils/progress.js";
 import { overlapsCourseSkill, skillWays, type AiSuggestion } from "./AiSuggestionsModel.js";
+import { TIMEOUTS } from "../Utils/timeouts.js";
 
 // Skills for a career goal from U.S. Department of Labor data, so they cover
 // any career:
@@ -29,7 +30,7 @@ export type CareerData = {
 
 const ONET_BASE = "https://api-v2.onetcenter.org";
 const CACHE_DAYS = 30;
-const TIMEOUT_MS = 8000;
+const TIMEOUT_MS = TIMEOUTS.externalApi;
 
 export const goalKey = (goal: string) =>
   goal.toLowerCase().replace(/[^a-z0-9+# ]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 100);
