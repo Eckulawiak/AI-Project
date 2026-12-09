@@ -41,7 +41,11 @@ export async function clearSession(): Promise<void> {
       // Tell the backend to record the LOGOUT action
       await fetch(`${API_BASE}/api/auth/logout`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        // the token lets the server stop accepting it right away
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.token}`,
+        },
         body: JSON.stringify({
           user_id: payload.userId,
           email: payload.userEmail,
