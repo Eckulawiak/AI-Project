@@ -44,7 +44,7 @@ const App: React.FC = () => {
         <section className="container-fluid py-5 main-section-center">
           <div className="content-wrapper text-center">
             <h1 className="display-4 fw-bold mb-3 text-color-primary">
-              Welcome to Quinnipiac Career Services
+              Welcome to Quinnipiac Career Navigator
             </h1>
 
             <h2 className="h4 fw-semibold mb-2 text-color-primary">
