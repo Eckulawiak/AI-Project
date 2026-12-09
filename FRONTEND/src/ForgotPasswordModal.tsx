@@ -279,6 +279,10 @@ const ForgotPasswordModal: React.FC<ForgotPasswordModalProps> = ({
             {/* ── Reset Step ── */}
             {step === "reset" && (
               <div>
+                <PasswordRequirements
+                  password={newPassword}
+                  className="mb-2"
+                />
                 <div className="mb-3">
                   <input
                     type="password"
@@ -289,7 +293,6 @@ const ForgotPasswordModal: React.FC<ForgotPasswordModalProps> = ({
                     autoComplete="new-password"
                     autoFocus
                   />
-                  <PasswordRequirements password={newPassword} />
                 </div>
                 <div className="mb-3">
                   <input
