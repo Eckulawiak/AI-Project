@@ -11,6 +11,7 @@ import {
   type ResumeRequest,
   type ResumeSection,
 } from "./ResumeInputModel.js";
+import { TIMEOUTS } from "../Utils/timeouts.js";
 
 export type ResumeBlock = {
   key: string; // "course:12", "project:3" or "research:5"
@@ -21,11 +22,11 @@ export type ResumeBlock = {
   error?: string; // set when this block could not be generated
 };
 
-// REQ-PERF-6: each model gets up to 20 s, and the models share 45 s in
-// total, so a slow first model can't leave the last one no time. No reply
+// REQ-PERF-6: each model gets up to 35 s, and the models share 100 s in
+// total (Utils/timeouts.ts), so a slow first model can't leave the last one no time. No reply
 // length cap: some free models spend a cap on reasoning and return nothing.
-const MODEL_TIMEOUT_MS = 20000;
-const TOTAL_TIMEOUT_MS = 45000;
+const MODEL_TIMEOUT_MS = TIMEOUTS.resumeModel;
+const TOTAL_TIMEOUT_MS = TIMEOUTS.resumeTotal;
 const FAILED = "Couldn't generate bullet points. Try again.";
 const BUSY =
   "The free AI models are busy right now. Wait a minute, then click Retry.";
@@ -266,5 +267,25 @@ export async function generateBlocks(
       error: "No skills are mapped to this class yet, so there's nothing to write about.",
     }));
 
-  return [...blocks, ...unmapped];
+  // A project or research that was deleted (or isn't this student's) gets
+  // an error the student can act on, instead of no answer at all, which
+  // the page showed as a failed regenerate.
+  const gone = (kind: "project" | "research", ids: number[]): ResumeBlock[] =>
+    ids
+      .filter((id) => !generated.has(blockKey(kind, id)))
+      .map((id) => ({
+        key: blockKey(kind, id),
+        kind,
+        refId: id,
+        heading: "",
+        bullets: [],
+        error: `This ${kind} was deleted, so there's nothing to write about. Remove this section or add the ${kind} again.`,
+      }));
+
+  return [
+    ...blocks,
+    ...unmapped,
+    ...gone("project", request.projectIds),
+    ...gone("research", request.researchIds ?? []),
+  ];
 }
