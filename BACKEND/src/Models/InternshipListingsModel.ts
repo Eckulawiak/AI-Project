@@ -1,4 +1,5 @@
 import { supabase } from "../Database/supabaseClient.js";
+import { TIMEOUTS } from "../Utils/timeouts.js";
 
 // Current internship openings for a career goal, from free job APIs whose
 // terms allow this use. Only the career goal is sent; nothing about the
@@ -28,7 +29,7 @@ const CACHE_TABLE = "internship_listing_cache";
 const CACHE_HOURS = 12;
 const PER_SOURCE = 8;
 const MAX_LISTINGS = 15;
-const TIMEOUT_MS = 8000;
+const TIMEOUT_MS = TIMEOUTS.externalApi;
 
 export const goalKey = (goal: string) =>
   goal.toLowerCase().replace(/[^a-z0-9+# ]+/g, " ").replace(/\s+/g, " ").trim();
