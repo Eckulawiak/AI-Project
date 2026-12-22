@@ -20,10 +20,10 @@ const goalLabel = (g: string | null) => (g === "GRAD" ? "Graduate school" : "Ind
 const fromAssessment = (m: Milestone) => m.source === "GAP" || m.source === "EXPERIENCE";
 // Only internship cards list current openings, not every Experience card
 // (career fairs, clubs, mentorship). AI Experience cards are always
-// internship suggestions; other cards count when their name says so, the
-// same check the backend uses to complete internship milestones.
+// internship suggestions; other cards count when their name has the word
+// "intern", "interns", "internship" or "internships" (not "International").
 const isInternship = (m: Milestone) =>
-  m.category === "EXPERIENCE" && (m.source === "AI" || /intern/i.test(m.name));
+  m.category === "EXPERIENCE" && (m.source === "AI" || /\bintern(s|ships?)?\b/i.test(m.name));
 
 // "Label: https://..." -> label text plus a link; anything else is plain text.
 const WayToComplete: React.FC<{ text: string }> = ({ text }) => {
