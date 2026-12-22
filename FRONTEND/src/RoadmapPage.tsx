@@ -18,6 +18,12 @@ import "./RoadmapPage.css";
 const yearLabel = (y: ClassYear) => CLASS_YEARS.find((c) => c.id === y)?.label ?? y;
 const goalLabel = (g: string | null) => (g === "GRAD" ? "Graduate school" : "Industry");
 const fromAssessment = (m: Milestone) => m.source === "GAP" || m.source === "EXPERIENCE";
+// Only internship cards list current openings, not every Experience card
+// (career fairs, clubs, mentorship). AI Experience cards are always
+// internship suggestions; other cards count when their name has the word
+// "intern", "interns", "internship" or "internships" (not "International").
+const isInternship = (m: Milestone) =>
+  m.category === "EXPERIENCE" && (m.source === "AI" || /\bintern(s|ships?)?\b/i.test(m.name));
 
 // "Label: https://..." -> label text plus a link; anything else is plain text.
 const WayToComplete: React.FC<{ text: string }> = ({ text }) => {
@@ -363,7 +369,7 @@ const RoadmapPage: React.FC = () => {
               </>
             )}
 
-            {selected.category === "EXPERIENCE" && selected.status !== "COMPLETE" && (
+            {isInternship(selected) && selected.status !== "COMPLETE" && (
               <InternshipOpenings />
             )}
 
