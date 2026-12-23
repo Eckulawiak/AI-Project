@@ -78,12 +78,16 @@ export const saveDraft = (blocks: DraftBlock[], baseVersion: string | null) =>
     body: JSON.stringify({ blocks, baseVersion }),
   });
 
-// The 409 a save gets when the resume changed elsewhere, or null.
-export const savedElsewhere = (e: unknown): ResumeDraft | null => {
+// What is saved now, from the 409 a save gets when it changed elsewhere
+// (another tab or device saved first), or null for any other error.
+const conflictCurrent = <T>(e: unknown): T | null => {
   if (!(e instanceof ApiError) || e.status !== 409) return null;
-  const data = e.data as { conflict?: boolean; current?: ResumeDraft } | null;
+  const data = e.data as { conflict?: boolean; current?: T } | null;
   return data?.conflict && data.current ? data.current : null;
 };
+
+// The 409 a save gets when the resume changed elsewhere, or null.
+export const savedElsewhere = (e: unknown) => conflictCurrent<ResumeDraft>(e);
 
 // A last save as the page closes (REQ-RES-7). Fire and forget.
 export const saveDraftOnExit = (blocks: DraftBlock[], baseVersion: string | null) =>
@@ -195,8 +199,4 @@ export const saveDetails = (
   });
 
 // The 409 a details save gets when they changed elsewhere, or null.
-export const detailsSavedElsewhere = (e: unknown): ResumeDetails | null => {
-  if (!(e instanceof ApiError) || e.status !== 409) return null;
-  const data = e.data as { conflict?: boolean; current?: ResumeDetails } | null;
-  return data?.conflict && data.current ? data.current : null;
-};
+export const detailsSavedElsewhere = (e: unknown) => conflictCurrent<ResumeDetails>(e);

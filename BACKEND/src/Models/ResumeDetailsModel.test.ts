@@ -103,3 +103,11 @@ test("a long web address that fits only without https:// is refused", () => {
   const ok = parseDetails({ websiteUrl: bare.slice(0, 192) });
   assert.ok("details" in ok && ok.details.websiteUrl.length <= 200);
 });
+
+test("a save whose saved row is gone saves fresh instead of reporting a conflict", async () => {
+  failWith = null;
+  row = null; // the row was deleted after the form loaded
+  const out = await saveDetails(7, mine, saved);
+  assert.equal(out.phone, "860.555.0199");
+  assert.equal(row!.phone, "860.555.0199");
+});

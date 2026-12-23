@@ -295,8 +295,9 @@ export async function saveDetails(
   };
   const table = () => supabase.from("student_resume_details");
 
-  if (baseVersion === null) {
-    // first save: insert, and lose to anyone who got there first
+  // first save (or the saved row is gone): insert, and lose to anyone who
+  // got there first
+  const insert = async () => {
     const { data, error } = await table()
       .insert({ student_id: studentId, ...row })
       .select(COLUMNS)
@@ -304,7 +305,9 @@ export async function saveDetails(
     if (error?.code === "23505") throw new DetailsConflict(await getDetails(studentId));
     if (error || !data) throw new Error(error?.message ?? "Could not save your resume details");
     return toDetails(data);
-  }
+  };
+
+  if (baseVersion === null) return insert();
 
   const { data, error } = await table()
     .update(row)
@@ -313,6 +316,11 @@ export async function saveDetails(
     .select(COLUMNS)
     .maybeSingle();
   if (error) throw new Error(error.message);
-  if (!data) throw new DetailsConflict(await getDetails(studentId));
-  return toDetails(data);
+  if (data) return toDetails(data);
+  // Nothing matched: either newer details were saved (a real conflict), or
+  // the saved row no longer exists, so there's nothing newer to lose and
+  // this save simply starts it again.
+  const current = await getDetails(studentId);
+  if (current.updatedAt === null) return insert();
+  throw new DetailsConflict(current);
 }
