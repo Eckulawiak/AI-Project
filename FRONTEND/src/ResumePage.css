@@ -766,6 +766,15 @@
   color: #b42318;
 }
 
+/* the download box sits in its own panel under the templates */
+.rp-export-panel {
+  margin-top: 1.5rem;
+}
+
+.rp-export-panel .rp-export {
+  margin: 0;
+}
+
 /* Autosave (REQ-RES-7) */
 .rp-save-status.failed {
   color: #b42318;

@@ -855,55 +855,6 @@ const ResumePage: React.FC = () => {
               </button>
             </div>
 
-            {(blocks.length > 0 || savedBullets > 0) && (
-              <div
-                className={`rp-export${canExport ? " ready" : ""}`}
-                role="group"
-                aria-labelledby="rp-export-title"
-              >
-                <h3 id="rp-export-title" className="rp-export-title">
-                  <i className="bi bi-download" aria-hidden="true" /> Download your resume
-                </h3>
-                <label className={`rp-review${canReview ? "" : " disabled"}`}>
-                  <input
-                    type="checkbox"
-                    checked={reviewed && canReview}
-                    disabled={!canReview || reviewing}
-                    onChange={(e) => toggleReviewed(e.target.checked)}
-                  />
-                  <span>I've read every bullet point and checked that it's accurate.</span>
-                </label>
-                <p className="ri-hint rp-export-hint" role="status">
-                  {exportHint}
-                </p>
-                <div className="rp-export-btns">
-                  <button
-                    type="button"
-                    className="btn-export"
-                    disabled={!canExport || reviewing || downloading !== null}
-                    onClick={() => download("pdf")}
-                  >
-                    <i className="bi bi-file-earmark-pdf" aria-hidden="true" />{" "}
-                    {downloading === "pdf" ? "Preparing…" : "Download PDF"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-export"
-                    disabled={!canExport || reviewing || downloading !== null}
-                    onClick={() => download("docx")}
-                  >
-                    <i className="bi bi-file-earmark-word" aria-hidden="true" />{" "}
-                    {downloading === "docx" ? "Preparing…" : "Download Word"}
-                  </button>
-                </div>
-                {exportError && (
-                  <p className="rp-export-error" role="alert">
-                    <i className="bi bi-exclamation-circle" aria-hidden="true" /> {exportError}
-                  </p>
-                )}
-              </div>
-            )}
-
             {blocks.length === 0 && (
               <p className="placeholder-text rp-empty">
                 Pick classes, projects or research on the left and click{" "}
@@ -1018,6 +969,58 @@ const ResumePage: React.FC = () => {
             header={header}
             blocks={draft}
           />
+        )}
+
+        {/* REQ-SAFE-3, REQ-RES-6: review and download, after picking a template */}
+        {(blocks.length > 0 || savedBullets > 0) && (
+          <section className="rp-panel rp-export-panel">
+            <div
+              className={`rp-export${canExport ? " ready" : ""}`}
+              role="group"
+              aria-labelledby="rp-export-title"
+            >
+              <h3 id="rp-export-title" className="rp-export-title">
+                <i className="bi bi-download" aria-hidden="true" /> Download your resume
+              </h3>
+              <label className={`rp-review${canReview ? "" : " disabled"}`}>
+                <input
+                  type="checkbox"
+                  checked={reviewed && canReview}
+                  disabled={!canReview || reviewing}
+                  onChange={(e) => toggleReviewed(e.target.checked)}
+                />
+                <span>I've read every bullet point and checked that it's accurate.</span>
+              </label>
+              <p className="ri-hint rp-export-hint" role="status">
+                {exportHint}
+              </p>
+              <div className="rp-export-btns">
+                <button
+                  type="button"
+                  className="btn-export"
+                  disabled={!canExport || reviewing || downloading !== null}
+                  onClick={() => download("pdf")}
+                >
+                  <i className="bi bi-file-earmark-pdf" aria-hidden="true" />{" "}
+                  {downloading === "pdf" ? "Preparing…" : "Download PDF"}
+                </button>
+                <button
+                  type="button"
+                  className="btn-export"
+                  disabled={!canExport || reviewing || downloading !== null}
+                  onClick={() => download("docx")}
+                >
+                  <i className="bi bi-file-earmark-word" aria-hidden="true" />{" "}
+                  {downloading === "docx" ? "Preparing…" : "Download Word"}
+                </button>
+              </div>
+              {exportError && (
+                <p className="rp-export-error" role="alert">
+                  <i className="bi bi-exclamation-circle" aria-hidden="true" /> {exportError}
+                </p>
+              )}
+            </div>
+          </section>
         )}
       </main>
 
