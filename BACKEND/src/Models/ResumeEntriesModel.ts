@@ -132,6 +132,11 @@ export function parseEntryInput(
   };
 }
 
+// A database error that keeps its Postgres code, so callers can tell a
+// missing table or column (migration not run) from other failures.
+const dbError = (e: { message: string; code?: string }) =>
+  Object.assign(new Error(e.message), { code: e.code });
+
 // Queries for one table of entries.
 export type EntryTable =
   | "student_projects"
@@ -147,7 +152,7 @@ export function entryStore(table: EntryTable) {
         .select(COLUMNS)
         .eq("student_id", studentId)
         .order("created_at", { ascending: true });
-      if (error) throw new Error(error.message);
+      if (error) throw dbError(error);
       return (data ?? []).map(toEntry);
     },
 
@@ -159,7 +164,7 @@ export function entryStore(table: EntryTable) {
         .select(COLUMNS)
         .eq("student_id", studentId)
         .in("id", ids);
-      if (error) throw new Error(error.message);
+      if (error) throw dbError(error);
       const byId = new Map((data ?? []).map((r: any) => [r.id as number, toEntry(r)]));
       return ids.map((id) => byId.get(id)).filter((p): p is ResumeEntry => !!p);
     },

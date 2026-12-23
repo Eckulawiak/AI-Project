@@ -1,9 +1,10 @@
 // The parts of the resume the AI never writes: contact details, education
 // and certifications. (Grouped skills are a separate feature still to come.) Typed once, saved with one button, and
 // placed on every download as they are. None of it is sent to the AI.
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   DETAILS_LIMITS as L,
+  detailsSavedElsewhere,
   getDetails,
   saveDetails,
   type Certification,
@@ -39,8 +40,10 @@ const toForm = (d: ResumeDetails, header: ResumeHeader | null): Form => ({
   contactEmail: d.contactEmail,
   linkedinUrl: d.linkedinUrl,
   websiteUrl: d.websiteUrl,
-  // nothing saved yet: start from the student's QU degree
-  education: d.education.length
+  // never saved: start from the student's QU degree. Once saved, an empty
+  // list stays empty, so removing every school sticks.
+  education:
+    d.education.length || d.updatedAt
     ? d.education
     : [{ ...EMPTY_EDU, institution: "Quinnipiac University", location: "Hamden, CT", field: header?.major ?? "" }],
   certifications: d.certifications,
@@ -55,6 +58,13 @@ const ResumeDetailsForm: React.FC<Props> = ({ header, onChange }) => {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [savedNote, setSavedNote] = useState(false);
+  // the saved version the form started from, sent with each save
+  const [version, setVersion] = useState<string | null>(null);
+  // newer details saved in another tab or on another device
+  const [conflict, setConflict] = useState<ResumeDetails | null>(null);
+  // the form as it is now, for a save that finishes after more typing
+  const latest = useRef<Form | null>(null);
+  latest.current = form;
 
   // Load once the header is known, so the first education entry can start
   // from the student's major.
@@ -66,6 +76,7 @@ const ResumeDetailsForm: React.FC<Props> = ({ header, onChange }) => {
         const f = toForm(d, header);
         setForm(f);
         setSavedKey(d.updatedAt ? formKey(f) : "");
+        setVersion(d.updatedAt);
         onChange(d);
       })
       .catch((e: Error) => {
@@ -102,18 +113,29 @@ const ResumeDetailsForm: React.FC<Props> = ({ header, onChange }) => {
   const removeAt = (key: "education" | "certifications", i: number) =>
     set({ [key]: (form[key] as unknown[]).filter((_, j) => j !== i) } as Partial<Form>);
 
+  // What is saved now becomes the form's starting point. Typing done while
+  // the save was running is kept, and still shows as unsaved.
+  const applySaved = (saved: ResumeDetails, sent: Form | null) => {
+    const f = toForm(saved, header);
+    const typedSince = sent !== null && latest.current !== null && formKey(latest.current) !== formKey(sent);
+    if (!typedSince) setForm(f);
+    setSavedKey(formKey(f));
+    setVersion(saved.updatedAt);
+    onChange(saved);
+  };
+
   const save = async () => {
+    const sent = form;
     setSaving(true);
     setError("");
     try {
-      const saved = await saveDetails(form);
-      const f = toForm(saved, header);
-      setForm(f);
-      setSavedKey(formKey(f));
+      const saved = await saveDetails(sent, version);
+      applySaved(saved, sent);
       setSavedNote(true);
-      onChange(saved);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't save your resume details.");
+      const newer = detailsSavedElsewhere(e);
+      if (newer) setConflict(newer);
+      else setError(e instanceof Error ? e.message : "Couldn't save your resume details.");
     } finally {
       setSaving(false);
     }
@@ -173,6 +195,38 @@ const ResumeDetailsForm: React.FC<Props> = ({ header, onChange }) => {
         <p className="ri-error" role="alert">
           {error}
         </p>
+      )}
+      {conflict && (
+        <div className="rp-conflict" role="alert">
+          <p>
+            <i className="bi bi-exclamation-triangle" aria-hidden="true" /> Your details were saved in
+            another tab or on another device after you opened this page. Which version do you want to
+            keep?
+          </p>
+          <div className="rp-conflict-btns">
+            <button
+              type="button"
+              className="btn-export"
+              onClick={() => {
+                applySaved(conflict, null);
+                setConflict(null);
+              }}
+            >
+              Use the newer saved version
+            </button>
+            <button
+              type="button"
+              className="rp-text-btn"
+              onClick={() => {
+                // build on the newer save; the next Save replaces it
+                setVersion(conflict.updatedAt);
+                setConflict(null);
+              }}
+            >
+              Keep what's on this page
+            </button>
+          </div>
+        </div>
       )}
 
       <details className="rd-group" open>

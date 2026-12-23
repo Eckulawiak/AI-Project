@@ -38,7 +38,12 @@ import {
 } from "docx";
 import { supabase } from "../Database/supabaseClient.js";
 import { bulletCount, getDraft, type DraftBlock, type ResumeDraft } from "./ResumeDraftModel.js";
-import { EMPTY_DETAILS, getDetailsForExport, type ResumeDetails } from "./ResumeDetailsModel.js";
+import {
+  EMPTY_DETAILS,
+  getDetailsForExport,
+  isMissingSchema,
+  type ResumeDetails,
+} from "./ResumeDetailsModel.js";
 import { entryStore, type EntryTable, type ResumeEntry as SavedEntry } from "./ResumeEntriesModel.js";
 
 export type ExportFormat = "pdf" | "docx";
@@ -210,7 +215,8 @@ const ENTRY_TABLES: Partial<Record<DraftBlock["kind"], EntryTable>> = {
 };
 
 // Organization, location and dates of the saved entries the resume uses.
-// Missing ones (deleted, or the migration not run yet) just have none.
+// Deleted entries just have none, and so does every entry while the
+// migration hasn't been run. Any other database failure fails the export.
 export async function loadEntryMeta(
   studentId: number,
   blocks: DraftBlock[],
@@ -224,7 +230,8 @@ export async function loadEntryMeta(
         for (const e of await entryStore(table!).getByIds(studentId, ids))
           meta.set(`${kind}:${e.id}`, e);
       } catch (e) {
-        console.warn(`Resume export: no details for ${kind} entries:`, e);
+        if (!isMissingSchema((e as { code?: string }).code)) throw e;
+        console.warn(`Resume export: ${table} isn't migrated yet; no dates or employers.`);
       }
     }),
   );

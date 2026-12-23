@@ -163,8 +163,21 @@ export const DETAILS_LIMITS = {
 
 export const getDetails = () => apiClient<ResumeDetails>("/api/resume/details");
 
-export const saveDetails = (details: Omit<ResumeDetails, "updatedAt">) =>
+// baseVersion: updatedAt of the saved details the form started from (null
+// if none yet). If they changed since (another tab or device saved), the
+// server answers 409 with { conflict: true, current } and saves nothing.
+export const saveDetails = (
+  details: Omit<ResumeDetails, "updatedAt">,
+  baseVersion: string | null,
+) =>
   apiClient<ResumeDetails>("/api/resume/details", {
     method: "PUT",
-    body: JSON.stringify(details),
+    body: JSON.stringify({ ...details, baseVersion }),
   });
+
+// The 409 a details save gets when they changed elsewhere, or null.
+export const detailsSavedElsewhere = (e: unknown): ResumeDetails | null => {
+  if (!(e instanceof ApiError) || e.status !== 409) return null;
+  const data = e.data as { conflict?: boolean; current?: ResumeDetails } | null;
+  return data?.conflict && data.current ? data.current : null;
+};

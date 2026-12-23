@@ -23,7 +23,12 @@ import {
   type ExportFormat,
   type ResumeTemplate,
 } from "../Models/ResumeExportModel.js";
-import { getDetails, parseDetails, saveDetails } from "../Models/ResumeDetailsModel.js";
+import {
+  DetailsConflict,
+  getDetails,
+  parseDetails,
+  saveDetails,
+} from "../Models/ResumeDetailsModel.js";
 import { getCourseHistory, getStudentProfile } from "../Models/RoadmapModel.js";
 import { completeWithFallback } from "../Utils/openRouter.js";
 
@@ -110,15 +115,23 @@ router.get("/details", async (req, res) => {
 });
 
 // PUT /resume/details { phone, location, contactEmail, linkedinUrl,
-// websiteUrl, education[], certifications[] }
+// websiteUrl, education[], certifications[], baseVersion }
+// baseVersion: the updatedAt of the saved details the form started from
+// (null for a first save). 409 with the saved details if they changed
+// since, from another tab or device.
 // The student typed all of it, so unlike AI bullet points it needs no
 // review before download.
 router.put("/details", async (req, res) => {
+  const base = req.body?.baseVersion;
+  if (base !== null && typeof base !== "string")
+    return res.status(400).json({ error: "baseVersion (the saved version you edited) is required." });
   const parsed = parseDetails(req.body);
   if ("error" in parsed) return res.status(400).json({ error: parsed.error });
   try {
-    res.json(await saveDetails(req.user!.userId, parsed.details));
+    res.json(await saveDetails(req.user!.userId, parsed.details, base));
   } catch (e) {
+    if (e instanceof DetailsConflict)
+      return res.status(409).json({ error: e.message, conflict: true, current: e.current });
     console.error("Failed to save resume details:", e);
     res.status(500).json({ error: "Couldn't save your resume details." });
   }

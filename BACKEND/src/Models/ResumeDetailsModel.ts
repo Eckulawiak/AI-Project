@@ -87,6 +87,9 @@ export function cleanUrl(value: unknown, what: string): string {
   const t = text(value, DETAILS_LIMITS.url, what);
   if (!t) return "";
   const withScheme = /^https?:\/\//i.test(t) ? t : `https://${t}`;
+  // checked again with the https:// added, so it still fits the column
+  if (withScheme.length > DETAILS_LIMITS.url)
+    throw new DetailsError(`Keep the ${what.toLowerCase()} under ${DETAILS_LIMITS.url} characters.`);
   let url: URL;
   try {
     url = new URL(withScheme);
@@ -177,46 +180,88 @@ function toDetails(row: any): ResumeDetails {
   };
 }
 
+// Postgres or PostgREST saying the table or a column isn't there: the
+// migration hasn't been run on this database yet.
+export const isMissingSchema = (code: string | undefined) =>
+  code === "42P01" || code === "42703" || code === "PGRST204" || code === "PGRST205";
+
+class DbError extends Error {
+  constructor(message: string, public code?: string) {
+    super(message);
+  }
+}
+
 export async function getDetails(studentId: number): Promise<ResumeDetails> {
   const { data, error } = await supabase
     .from("student_resume_details")
     .select(COLUMNS)
     .eq("student_id", studentId)
     .maybeSingle();
-  if (error) throw new Error(error.message);
+  if (error) throw new DbError(error.message, error.code);
   return toDetails(data);
 }
 
 // Details for the download. A database without the table yet (migration
-// not run) still exports, just without them.
+// not run) still exports, just without them. Any other failure fails the
+// export, so a resume never goes out quietly missing its details.
 export async function getDetailsForExport(studentId: number): Promise<ResumeDetails> {
   try {
     return await getDetails(studentId);
   } catch (e) {
-    console.warn("Resume details unavailable for export:", e);
+    if (!(e instanceof DbError) || !isMissingSchema(e.code)) throw e;
+    console.warn("Resume details table missing; exporting without details:", e.message);
     return { ...EMPTY_DETAILS };
   }
 }
 
-export async function saveDetails(studentId: number, d: ResumeDetails): Promise<ResumeDetails> {
-  const { data, error } = await supabase
-    .from("student_resume_details")
-    .upsert(
-      {
-        student_id: studentId,
-        phone: d.phone || null,
-        location: d.location || null,
-        contact_email: d.contactEmail || null,
-        linkedin_url: d.linkedinUrl || null,
-        website_url: d.websiteUrl || null,
-        education: d.education,
-        certifications: d.certifications,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "student_id" },
-    )
+// The details changed since the version the student's form started from
+// (saved in another tab or on another device). Nothing was written;
+// `current` is what is saved now.
+export class DetailsConflict extends Error {
+  constructor(public current: ResumeDetails) {
+    super("Your resume details were changed in another tab or on another device.");
+  }
+}
+
+// Save the details. baseVersion is the updatedAt of the saved details the
+// form started from (null if none were saved yet). The write only happens
+// if that is still the saved version, checked in the same statement, so an
+// older tab can't silently replace newer details.
+export async function saveDetails(
+  studentId: number,
+  d: ResumeDetails,
+  baseVersion: string | null,
+): Promise<ResumeDetails> {
+  const row = {
+    phone: d.phone || null,
+    location: d.location || null,
+    contact_email: d.contactEmail || null,
+    linkedin_url: d.linkedinUrl || null,
+    website_url: d.websiteUrl || null,
+    education: d.education,
+    certifications: d.certifications,
+    updated_at: new Date().toISOString(),
+  };
+  const table = () => supabase.from("student_resume_details");
+
+  if (baseVersion === null) {
+    // first save: insert, and lose to anyone who got there first
+    const { data, error } = await table()
+      .insert({ student_id: studentId, ...row })
+      .select(COLUMNS)
+      .single();
+    if (error?.code === "23505") throw new DetailsConflict(await getDetails(studentId));
+    if (error || !data) throw new Error(error?.message ?? "Could not save your resume details");
+    return toDetails(data);
+  }
+
+  const { data, error } = await table()
+    .update(row)
+    .eq("student_id", studentId)
+    .eq("updated_at", baseVersion)
     .select(COLUMNS)
-    .single();
+    .maybeSingle();
   if (error) throw new Error(error.message);
+  if (!data) throw new DetailsConflict(await getDetails(studentId));
   return toDetails(data);
 }
