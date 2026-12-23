@@ -1,5 +1,6 @@
-// Saved projects or research on the Resume page (REQ-RES-1). Students add
-// an entry once, then click it to include it when generating.
+// Saved projects, research, work experience or activities on the Resume
+// page (REQ-RES-1). Students add an entry once, then click it to include
+// it when generating.
 import React, { useEffect, useState } from "react";
 import {
   PROJECT_LIMITS,
@@ -16,9 +17,10 @@ import {
   getResearch,
   updateResearch,
 } from "../services/researchApi";
+import { activitiesApi, experienceApi } from "../services/experienceApi";
 import "./ResumeInputs.css";
 
-export type EntryKind = "project" | "research";
+export type EntryKind = "project" | "research" | "experience" | "activity";
 
 interface Props {
   kind: EntryKind;
@@ -26,6 +28,8 @@ interface Props {
   onToggle: (id: number) => void;
   onAdded: (id: number) => void;
   onDeleted: (id: number) => void;
+  // the saved entries, whenever they load or change
+  onLoaded?: (rows: StudentProject[]) => void;
 }
 
 // Everything that differs between the Projects and Research sections.
@@ -35,12 +39,15 @@ const CONFIG = {
     plural: "projects",
     heading: "Your Projects:",
     hint: "Class, club, personal or work projects. Click a project to include it.",
+    titleLabel: "Title",
     titlePlaceholder: "e.g. Campus dining menu app",
+    organizationLabel: "Organization or class",
+    organizationPlaceholder: "e.g. a class, club, client or company",
     descriptionLabel: "What did you do?",
     descriptionPlaceholder: "A sentence or two about what you built and your role.",
     resultsPlaceholder: "e.g. Used by 300 students in its first month; won 2nd place at QU Hacks",
     skillsLabel: "Tools and skills used",
-    skillsPlaceholder: "e.g. React, Supabase, Teamwork",
+    skillsPlaceholder: "e.g. Canva, Excel, Teamwork",
     api: {
       list: getProjects,
       create: createProject,
@@ -53,7 +60,10 @@ const CONFIG = {
     plural: "research",
     heading: "Your Research:",
     hint: "Independent study, lab work, a thesis or faculty-led research. Click one to include it.",
+    titleLabel: "Title",
     titlePlaceholder: "e.g. Sleep and study habits of first-year students",
+    organizationLabel: "Lab, department or advisor",
+    organizationPlaceholder: "e.g. Psychology Dept., with Prof. Lee",
     descriptionLabel: "What did you research?",
     descriptionPlaceholder: "Your question, your role and the methods you used.",
     resultsPlaceholder: "e.g. Found a 20% drop in GPA with under 6 hours of sleep; presented a poster",
@@ -66,6 +76,38 @@ const CONFIG = {
       remove: deleteResearch,
     },
   },
+  experience: {
+    noun: "job",
+    plural: "jobs",
+    heading: "Your Work Experience:",
+    hint: "Jobs, internships, co-ops and part-time work. Click one to include it.",
+    titleLabel: "Job title",
+    titlePlaceholder: "e.g. Marketing Intern, Patient Care Tech, Server",
+    organizationLabel: "Employer",
+    organizationPlaceholder: "e.g. Hartford HealthCare",
+    descriptionLabel: "What did you do?",
+    descriptionPlaceholder: "Your main duties and what you worked on.",
+    resultsPlaceholder: "e.g. Trained 5 new hires; raised event turnout 30%",
+    skillsLabel: "Tools and skills used",
+    skillsPlaceholder: "e.g. Customer service, Excel, Patient care",
+    api: experienceApi,
+  },
+  activity: {
+    noun: "activity",
+    plural: "activities",
+    heading: "Your Activities & Leadership:",
+    hint: "Clubs, sports, Greek life, student government and volunteer roles. Click one to include it.",
+    titleLabel: "Organization",
+    titlePlaceholder: "e.g. Student Government Association",
+    organizationLabel: "Your role or position",
+    organizationPlaceholder: "e.g. Treasurer",
+    descriptionLabel: "What did you do?",
+    descriptionPlaceholder: "Your responsibilities and anything you led or organized.",
+    resultsPlaceholder: "e.g. Grew membership from 20 to 45; managed a $15,000 budget",
+    skillsLabel: "Skills used",
+    skillsPlaceholder: "e.g. Budgeting, Leadership, Event planning",
+    api: activitiesApi,
+  },
 } satisfies Record<
   EntryKind,
   {
@@ -73,7 +115,10 @@ const CONFIG = {
     plural: string;
     heading: string;
     hint: string;
+    titleLabel: string;
     titlePlaceholder: string;
+    organizationLabel: string;
+    organizationPlaceholder: string;
     descriptionLabel: string;
     descriptionPlaceholder: string;
     resultsPlaceholder: string;
@@ -88,8 +133,30 @@ const CONFIG = {
   }
 >;
 
-type Draft = { title: string; description: string; results: string; skills: string };
-const EMPTY: Draft = { title: "", description: "", results: "", skills: "" };
+type Draft = {
+  title: string;
+  organization: string;
+  location: string;
+  startDate: string;
+  endDate: string;
+  description: string;
+  results: string;
+  skills: string;
+};
+const EMPTY: Draft = {
+  title: "",
+  organization: "",
+  location: "",
+  startDate: "",
+  endDate: "",
+  description: "",
+  results: "",
+  skills: "",
+};
+
+// "Fall 2025 – Present", for the entry cards
+const dates = (p: StudentProject) =>
+  p.startDate && p.endDate ? `${p.startDate} – ${p.endDate}` : p.startDate || p.endDate || "";
 
 // Comma-separated skills, without blanks or case-insensitive repeats.
 const splitSkills = (text: string) => {
@@ -105,7 +172,14 @@ const splitSkills = (text: string) => {
     });
 };
 
-const ResumeEntries: React.FC<Props> = ({ kind, selectedIds, onToggle, onAdded, onDeleted }) => {
+const ResumeEntries: React.FC<Props> = ({
+  kind,
+  selectedIds,
+  onToggle,
+  onAdded,
+  onDeleted,
+  onLoaded,
+}) => {
   const cfg = CONFIG[kind];
   const { api } = cfg;
   const [projects, setProjects] = useState<StudentProject[] | null>(null);
@@ -115,6 +189,12 @@ const ResumeEntries: React.FC<Props> = ({ kind, selectedIds, onToggle, onAdded, 
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // tell the page whenever the list changes
+  useEffect(() => {
+    if (projects && onLoaded) onLoaded(projects);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projects]);
 
   useEffect(() => {
     api
@@ -132,6 +212,10 @@ const ResumeEntries: React.FC<Props> = ({ kind, selectedIds, onToggle, onAdded, 
       project
         ? {
             title: project.title,
+            organization: project.organization ?? "",
+            location: project.location ?? "",
+            startDate: project.startDate ?? "",
+            endDate: project.endDate ?? "",
             description: project.description ?? "",
             results: project.results ?? "",
             skills: project.skills.join(", "),
@@ -147,7 +231,14 @@ const ResumeEntries: React.FC<Props> = ({ kind, selectedIds, onToggle, onAdded, 
     setFormError(null);
   };
 
-  const addNoun = kind === "research" ? "research" : "a project";
+  const addNoun =
+    kind === "research"
+      ? "research"
+      : kind === "experience"
+        ? "a job"
+        : kind === "activity"
+          ? "an activity"
+          : "a project";
   const skillList = splitSkills(draft.skills);
   const draftError = !draft.title.trim()
     ? `Give your ${cfg.noun} a title.`
@@ -162,6 +253,10 @@ const ResumeEntries: React.FC<Props> = ({ kind, selectedIds, onToggle, onAdded, 
     if (draftError) return setFormError(draftError);
     const body = {
       title: draft.title.trim(),
+      organization: draft.organization.trim() || null,
+      location: draft.location.trim() || null,
+      startDate: draft.startDate.trim() || null,
+      endDate: draft.endDate.trim() || null,
       description: draft.description.trim() || null,
       results: draft.results.trim() || null,
       skills: skillList,
@@ -220,6 +315,11 @@ const ResumeEntries: React.FC<Props> = ({ kind, selectedIds, onToggle, onAdded, 
                   onClick={() => onToggle(p.id)}
                 >
                   <span className="class-option-code ri-project-title">{p.title}</span>
+                  {(p.organization || dates(p)) && (
+                    <span className="class-option-name">
+                      {[p.organization, dates(p)].filter(Boolean).join(" · ")}
+                    </span>
+                  )}
                   {p.skills.length > 0 && (
                     <span className="class-option-name">{p.skills.join(" · ")}</span>
                   )}
@@ -263,7 +363,7 @@ const ResumeEntries: React.FC<Props> = ({ kind, selectedIds, onToggle, onAdded, 
           </h3>
 
           <label className="ri-label" htmlFor={`${kind}-title`}>
-            Title
+            {cfg.titleLabel}
           </label>
           <input
             id={`${kind}-title`}
@@ -274,6 +374,60 @@ const ResumeEntries: React.FC<Props> = ({ kind, selectedIds, onToggle, onAdded, 
             autoFocus
             onChange={(e) => setDraft({ ...draft, title: e.target.value })}
           />
+
+          <label className="ri-label" htmlFor={`${kind}-organization`}>
+            {cfg.organizationLabel} <span className="ri-optional">(optional)</span>
+          </label>
+          <input
+            id={`${kind}-organization`}
+            className="ri-input"
+            value={draft.organization}
+            maxLength={PROJECT_LIMITS.organization}
+            placeholder={cfg.organizationPlaceholder}
+            onChange={(e) => setDraft({ ...draft, organization: e.target.value })}
+          />
+
+          <div className="ri-field-row">
+            <div>
+              <label className="ri-label" htmlFor={`${kind}-start`}>
+                Start <span className="ri-optional">(optional)</span>
+              </label>
+              <input
+                id={`${kind}-start`}
+                className="ri-input"
+                value={draft.startDate}
+                maxLength={PROJECT_LIMITS.date}
+                placeholder="e.g. Fall 2025"
+                onChange={(e) => setDraft({ ...draft, startDate: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="ri-label" htmlFor={`${kind}-end`}>
+                End <span className="ri-optional">(optional)</span>
+              </label>
+              <input
+                id={`${kind}-end`}
+                className="ri-input"
+                value={draft.endDate}
+                maxLength={PROJECT_LIMITS.date}
+                placeholder="e.g. Present"
+                onChange={(e) => setDraft({ ...draft, endDate: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="ri-label" htmlFor={`${kind}-location`}>
+                Location <span className="ri-optional">(optional)</span>
+              </label>
+              <input
+                id={`${kind}-location`}
+                className="ri-input"
+                value={draft.location}
+                maxLength={PROJECT_LIMITS.location}
+                placeholder="e.g. Hamden, CT"
+                onChange={(e) => setDraft({ ...draft, location: e.target.value })}
+              />
+            </div>
+          </div>
 
           <label className="ri-label" htmlFor={`${kind}-description`}>
             {cfg.descriptionLabel} <span className="ri-optional">(optional)</span>

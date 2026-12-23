@@ -200,3 +200,15 @@
   text-decoration: underline;
 }
 
+
+/* Start, end and location side by side on wide screens */
+.ri-field-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0 0.75rem;
+}
+
+.ri-field-row > div {
+  display: flex;
+  flex-direction: column;
+}

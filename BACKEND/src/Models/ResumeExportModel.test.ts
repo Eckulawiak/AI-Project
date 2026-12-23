@@ -12,6 +12,7 @@ process.env.SUPABASE_API_KEY ??= "test-key";
 const { buildResumeContent, exportBlocker, exportFileName, renderResumeDocx, renderResumePdf } =
   await import("./ResumeExportModel.js");
 const { sameContent } = await import("./ResumeDraftModel.js");
+const { EMPTY_DETAILS, parseDetails } = await import("./ResumeDetailsModel.js");
 
 type Block = Parameters<typeof buildResumeContent>[1][number];
 const block = (kind: Block["kind"], refId: number, heading: string, bullets: string[]): Block => ({
@@ -87,8 +88,121 @@ test("sections follow the student's order and leave out empty ones", () => {
       ["Research", ["Sleep and Study Habits"]],
     ],
   );
-  assert.equal(content.education.institution, "Quinnipiac University");
-  assert.equal(content.education.detail, "Software Engineering, School of Computing & Engineering");
+  assert.equal(content.education[0]!.heading, "Quinnipiac University");
+  assert.equal(content.education[0]!.detail, "Software Engineering, School of Computing & Engineering");
+  // only the school email: the school name stays beside it
+  assert.deepEqual(
+    content.contact.map((c) => c.text),
+    ["jordan.rivera@quinnipiac.edu", "Quinnipiac University"],
+  );
+});
+
+const details = {
+  ...EMPTY_DETAILS,
+  phone: "203.555.0100",
+  location: "Hamden, CT",
+  contactEmail: "jordan@example.com",
+  linkedinUrl: "https://www.linkedin.com/in/jordan/",
+  education: [
+    {
+      institution: "Quinnipiac University",
+      location: "Hamden, CT",
+      degree: "Bachelor of Science",
+      field: "Software Engineering",
+      startDate: "",
+      endDate: "May 2026",
+      honors: "Dean's List: Fall 2023",
+      coursework: "Databases, Cloud Computing",
+    },
+  ],
+  certifications: [
+    { name: "AWS Cloud Practitioner", issuer: "Amazon Web Services", date: "March 2026", description: "" },
+  ],
+};
+
+const fullBlocks: Block[] = [
+  ...blocks,
+  block("experience", 7, "Electrician's Assistant", ["Built custom electrical cabinets"]),
+  block("activity", 8, "Tau Kappa Epsilon", ["Managed chapter finances"]),
+];
+const meta = new Map([
+  ["experience:7", { organization: "TSR Electric", location: "Curtis Bay, MD", startDate: "Summer 2024", endDate: "Summer 2025" }],
+  ["activity:8", { organization: "E-Board Treasurer", location: null, startDate: "Spring 2024", endDate: "Present" }],
+  ["project:3", { organization: null, location: null, startDate: null, endDate: "Fall 2025" }],
+]);
+
+test("resume details and entry dates fill in the full resume", () => {
+  const content = buildResumeContent(header, fullBlocks, details, meta);
+  assert.deepEqual(
+    content.contact.map((c) => c.text),
+    ["jordan@example.com", "203.555.0100", "Hamden, CT", "linkedin.com/in/jordan"],
+  );
+  assert.deepEqual(content.education, [
+    {
+      heading: "Quinnipiac University",
+      headingRight: "Hamden, CT",
+      detail: "Bachelor of Science, Software Engineering",
+      detailRight: "May 2026",
+      lines: [
+        { label: "Honors", text: "Dean's List: Fall 2023" },
+        { label: "Relevant Coursework", text: "Databases, Cloud Computing" },
+      ],
+      bullets: [],
+    },
+  ]);
+  const titles = content.sections.map((s) => s.title);
+  assert.deepEqual(titles, [
+    "Projects",
+    "Relevant Coursework",
+    "Research",
+    "Experience",
+    "Activities & Leadership",
+    "Certifications",
+  ]);
+  const job = content.sections[3]!.entries[0]!;
+  assert.equal(job.headingRight, "Summer 2024 – Summer 2025");
+  assert.equal(job.detail, "TSR Electric");
+  assert.equal(job.detailRight, "Curtis Bay, MD");
+  assert.equal(content.sections[0]!.entries[0]!.headingRight, "Fall 2025");
+  assert.deepEqual(content.sections[5]!.lines, [
+    { label: "AWS Cloud Practitioner", text: "(Amazon Web Services, March 2026)" },
+  ]);
+});
+
+test("the full resume renders in both formats and templates", async () => {
+  const content = buildResumeContent(header, fullBlocks, details, meta);
+  for (const template of ["classic", "modern"] as const) {
+    const xml = strFromU8(
+      unzipSync(new Uint8Array(await renderResumeDocx(content, template)))["word/document.xml"]!,
+    );
+    const text = xml.replace(/<[^>]+>/g, "");
+    for (const want of [
+      "203.555.0100",
+      "linkedin.com/in/jordan",
+      "TSR Electric",
+      "Summer 2024 – Summer 2025",
+      "Databases, Cloud Computing",
+      "AWS Cloud Practitioner",
+      "Managed chapter finances",
+    ])
+      assert.ok(text.includes(want.replace(/&/g, "&amp;")), `${template}: ${want}`);
+    const pdf = await renderResumePdf(content, template);
+    assert.equal(pdf.subarray(0, 5).toString(), "%PDF-", template);
+  }
+});
+
+test("resume details are checked and blank entries dropped", () => {
+  const ok = parseDetails({
+    linkedinUrl: "linkedin.com/in/jordan",
+    education: [{ institution: "Quinnipiac University", honors: "Dean's List" }, { institution: "  " }],
+  });
+  assert.ok("details" in ok);
+  assert.equal(ok.details.linkedinUrl, "https://linkedin.com/in/jordan");
+  assert.equal(ok.details.education.length, 1);
+
+  assert.match((parseDetails({ websiteUrl: "javascript:alert(1)" }) as any).error, /web address/);
+  assert.match((parseDetails({ contactEmail: "nope" }) as any).error, /email address/);
+  assert.match((parseDetails({ education: [{ degree: "BS" }] }) as any).error, /school a name/);
 });
 
 test("file names are safe and named after the student", () => {

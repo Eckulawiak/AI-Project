@@ -19,10 +19,10 @@ import CareerGoalsInput from "./components/CareerGoalsInput";
 import BulletBlock from "./components/BulletBlock";
 import RegeneratePrompt from "./components/RegeneratePrompt";
 import ResumeTemplatePicker from "./components/ResumeTemplatePicker";
+import ResumeDetailsForm from "./components/ResumeDetailsForm";
 import { TEMPLATES } from "./career/resumeTemplates";
 import { apiClient } from "./services/apiClient";
-import { getProjects, type StudentProject } from "./services/projectsApi";
-import { getResearch } from "./services/researchApi";
+import type { StudentProject } from "./services/projectsApi";
 import {
   downloadResume,
   generateBlocks,
@@ -37,6 +37,7 @@ import {
   type ResumeDraft,
   type DraftBlock,
   type GeneratedBlock,
+  type ResumeDetails,
   type ResumeHeader,
   type ResumeTemplate,
 } from "./services/resumeApi";
@@ -79,7 +80,17 @@ const KIND_LABEL: Record<BlockKind, string> = {
   course: "Class",
   project: "Project",
   research: "Research",
+  experience: "Work experience",
+  activity: "Activity",
 };
+type EntryKind = Exclude<BlockKind, "course">;
+const ENTRY_KINDS: EntryKind[] = ["project", "research", "experience", "activity"];
+const NO_IDS = () => ({
+  project: new Set<number>(),
+  research: new Set<number>(),
+  experience: new Set<number>(),
+  activity: new Set<number>(),
+});
 const toggleIn = (s: Set<number>, id: number) => {
   const next = new Set(s);
   if (next.has(id)) next.delete(id);
@@ -91,8 +102,6 @@ const without = (s: Set<number>, id: number) => {
   next.delete(id);
   return next;
 };
-const titlesById = (rows: StudentProject[]) =>
-  Object.fromEntries(rows.map((p) => [p.id, p.title])) as Record<number, string>;
 const yearLabel = (y: string | null) => CLASS_YEARS.find((c) => c.id === y)?.label;
 
 // The resume's content as one string, to tell whether anything changed.
@@ -164,10 +173,12 @@ const ResumePage: React.FC = () => {
   const [classesLoading, setClassesLoading] = useState(false);
   const [classQuery, setClassQuery] = useState("");
   const [picked, setPicked] = useState<Record<string, string>>({}); // course code -> offering id
-  const [projectIds, setProjectIds] = useState<Set<number>>(new Set());
-  const [projectTitles, setProjectTitles] = useState<Record<number, string>>({});
-  const [researchIds, setResearchIds] = useState<Set<number>>(new Set());
-  const [researchTitles, setResearchTitles] = useState<Record<number, string>>({});
+  // picked projects, research, jobs and activities, by kind
+  const [entryIds, setEntryIds] = useState<Record<EntryKind, Set<number>>>(NO_IDS);
+  // the student's saved entries, by block key ("experience:4"), for
+  // headings and the preview's dates and employers
+  const [savedEntries, setSavedEntries] = useState<Record<string, StudentProject>>({});
+  const [details, setDetails] = useState<ResumeDetails | null>(null);
   const [goals, setGoals] = useState<string[]>([""]);
 
   // the resume
@@ -233,13 +244,19 @@ const ResumePage: React.FC = () => {
         setDraftLoaded(true);
       })
       .catch((e) => setSaveError(`Couldn't load your saved resume. ${errorText(e)}`));
+  }, []);
 
-    getProjects()
-      .then((ps) => setProjectTitles(titlesById(ps)))
-      .catch(() => {});
-    getResearch()
-      .then((rs) => setResearchTitles(titlesById(rs)))
-      .catch(() => {});
+  const updateIds = (kind: EntryKind, fn: (s: Set<number>) => Set<number>) =>
+    setEntryIds((all) => ({ ...all, [kind]: fn(all[kind]) }));
+  // a kind's saved entries loaded or changed
+  const entriesLoaded = useCallback((kind: EntryKind, rows: StudentProject[]) => {
+    setSavedEntries((all) => {
+      const next = Object.fromEntries(
+        Object.entries(all).filter(([k]) => !k.startsWith(`${kind}:`)),
+      );
+      for (const r of rows) next[keyOf(kind, r.id)] = r;
+      return next;
+    });
   }, []);
 
   // --- the classes in the student's major, completed ones picked ---
@@ -291,9 +308,10 @@ const ResumePage: React.FC = () => {
   const newCourseIds = classes
     .map((c) => (picked[c.courseCode] ? Number(picked[c.courseCode]) : null))
     .filter((id): id is number => id != null && !inResume.has(keyOf("course", id)));
-  const newProjectIds = [...projectIds].filter((id) => !inResume.has(keyOf("project", id)));
-  const newResearchIds = [...researchIds].filter((id) => !inResume.has(keyOf("research", id)));
-  const newCount = newCourseIds.length + newProjectIds.length + newResearchIds.length;
+  const newIds = (kind: EntryKind) =>
+    [...entryIds[kind]].filter((id) => !inResume.has(keyOf(kind, id)));
+  const newCount =
+    newCourseIds.length + ENTRY_KINDS.reduce((n, k) => n + newIds(k).length, 0);
   const anyLoading = blocks.some((b) => b.status === "loading");
 
   const careerGoals = () => goals.map((g) => g.trim()).filter(Boolean);
@@ -311,32 +329,31 @@ const ResumePage: React.FC = () => {
   const headingFor = (kind: BlockKind, id: number) =>
     kind === "course"
       ? courseHeading(id)
-      : kind === "project"
-        ? (projectTitles[id] ?? "Project")
-        : (researchTitles[id] ?? "Research");
+      : (savedEntries[keyOf(kind, id)]?.title ?? KIND_LABEL[kind]);
 
   // --- generate new sections (REQ-RES-2) ---
   const generateNew = async () => {
     if (newCount === 0) return;
     const pending: UiBlock[] = [
-      ...newCourseIds.map((id) => ({ kind: "course" as const, id })),
-      ...newProjectIds.map((id) => ({ kind: "project" as const, id })),
-      ...newResearchIds.map((id) => ({ kind: "research" as const, id })),
+      ...newCourseIds.map((id) => ({ kind: "course" as BlockKind, id })),
+      ...ENTRY_KINDS.flatMap((kind) => newIds(kind).map((id) => ({ kind: kind as BlockKind, id }))),
     ].map(({ kind, id }) => ({
       key: keyOf(kind, id),
       kind,
       refId: id,
       heading: headingFor(kind, id),
       bullets: [],
-      status: "loading",
+      status: "loading" as const,
     }));
     setBlocks((bs) => [...bs, ...pending]);
 
     try {
       const { blocks: made } = await generateBlocks({
         courseIds: newCourseIds,
-        projectIds: newProjectIds,
-        researchIds: newResearchIds,
+        projectIds: newIds("project"),
+        researchIds: newIds("research"),
+        experienceIds: newIds("experience"),
+        activityIds: newIds("activity"),
         careerGoals: careerGoals(),
       });
       const byKey = new Map(made.map((g) => [g.key, g]));
@@ -374,6 +391,8 @@ const ResumePage: React.FC = () => {
         courseIds: target.kind === "course" ? [target.refId] : [],
         projectIds: target.kind === "project" ? [target.refId] : [],
         researchIds: target.kind === "research" ? [target.refId] : [],
+        experienceIds: target.kind === "experience" ? [target.refId] : [],
+        activityIds: target.kind === "activity" ? [target.refId] : [],
         careerGoals: careerGoals(),
         ...(instructions ? { instructions } : {}),
       });
@@ -709,6 +728,8 @@ const ResumePage: React.FC = () => {
           </p>
         )}
 
+        <ResumeDetailsForm header={header} onChange={setDetails} />
+
         <div className="rp-layout">
           {/* ---------------- what to include ---------------- */}
           <section className="rp-panel" aria-labelledby="rp-include-title">
@@ -793,31 +814,17 @@ const ResumePage: React.FC = () => {
               )}
             </div>
 
-            <ResumeEntries
-              kind="project"
-              selectedIds={projectIds}
-              onToggle={(id) => setProjectIds((s) => toggleIn(s, id))}
-              onAdded={(id) => {
-                setProjectIds((s) => new Set(s).add(id));
-                getProjects()
-                  .then((ps) => setProjectTitles(titlesById(ps)))
-                  .catch(() => {});
-              }}
-              onDeleted={(id) => setProjectIds((s) => without(s, id))}
-            />
-
-            <ResumeEntries
-              kind="research"
-              selectedIds={researchIds}
-              onToggle={(id) => setResearchIds((s) => toggleIn(s, id))}
-              onAdded={(id) => {
-                setResearchIds((s) => new Set(s).add(id));
-                getResearch()
-                  .then((rs) => setResearchTitles(titlesById(rs)))
-                  .catch(() => {});
-              }}
-              onDeleted={(id) => setResearchIds((s) => without(s, id))}
-            />
+            {ENTRY_KINDS.map((kind) => (
+              <ResumeEntries
+                key={kind}
+                kind={kind}
+                selectedIds={entryIds[kind]}
+                onToggle={(id) => updateIds(kind, (s) => toggleIn(s, id))}
+                onAdded={(id) => updateIds(kind, (s) => new Set(s).add(id))}
+                onDeleted={(id) => updateIds(kind, (s) => without(s, id))}
+                onLoaded={(rows) => entriesLoaded(kind, rows)}
+              />
+            ))}
 
             <CareerGoalsInput goals={goals} onChange={setGoals} />
 
@@ -829,13 +836,13 @@ const ResumePage: React.FC = () => {
             >
               <i className="bi bi-stars" aria-hidden="true" />{" "}
               {newCount === 0
-                ? "Pick a class, project or research to add"
+                ? "Pick something to add"
                 : `Write bullet points for ${newCount} ${newCount === 1 ? "item" : "items"}`}
             </button>
             <p className="ri-hint rp-privacy">
               <i className="bi bi-shield-lock" aria-hidden="true" /> Only your classes' skills,
-              your projects, your research and your goals are sent to the AI. Grades and personal details never
-              are.
+              what you wrote about your projects, research, jobs and activities, and your goals are sent
+              to the AI. Grades and personal details never are.
             </p>
           </section>
 
@@ -857,9 +864,9 @@ const ResumePage: React.FC = () => {
 
             {blocks.length === 0 && (
               <p className="placeholder-text rp-empty">
-                Pick classes, projects or research on the left and click{" "}
-                <strong>Write bullet points</strong>. Each class, project and research gets its own
-                section that you can edit or regenerate.
+                Pick classes, projects, research, jobs or activities on the left and click{" "}
+                <strong>Write bullet points</strong>. Each one gets its own section that you can edit
+                or regenerate.
               </p>
             )}
 
@@ -968,6 +975,8 @@ const ResumePage: React.FC = () => {
             onChange={pickTemplate}
             header={header}
             blocks={draft}
+            details={details}
+            entries={savedEntries}
           />
         )}
 

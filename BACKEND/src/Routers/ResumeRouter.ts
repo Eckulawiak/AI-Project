@@ -23,6 +23,7 @@ import {
   type ExportFormat,
   type ResumeTemplate,
 } from "../Models/ResumeExportModel.js";
+import { getDetails, parseDetails, saveDetails } from "../Models/ResumeDetailsModel.js";
 import { getCourseHistory, getStudentProfile } from "../Models/RoadmapModel.js";
 import { completeWithFallback } from "../Utils/openRouter.js";
 
@@ -97,7 +98,33 @@ router.get("/options", async (req, res) => {
   }
 });
 
-// POST /resume/blocks { courseIds, projectIds, researchIds, careerGoals, instructions? }
+// GET /resume/details -> contact details, education, certifications and
+// grouped skills: the parts of the resume the AI never writes.
+router.get("/details", async (req, res) => {
+  try {
+    res.json(await getDetails(req.user!.userId));
+  } catch (e) {
+    console.error("Failed to load resume details:", e);
+    res.status(500).json({ error: "Couldn't load your resume details." });
+  }
+});
+
+// PUT /resume/details { phone, location, contactEmail, linkedinUrl,
+// websiteUrl, education[], certifications[] }
+// The student typed all of it, so unlike AI bullet points it needs no
+// review before download.
+router.put("/details", async (req, res) => {
+  const parsed = parseDetails(req.body);
+  if ("error" in parsed) return res.status(400).json({ error: parsed.error });
+  try {
+    res.json(await saveDetails(req.user!.userId, parsed.details));
+  } catch (e) {
+    console.error("Failed to save resume details:", e);
+    res.status(500).json({ error: "Couldn't save your resume details." });
+  }
+});
+
+// POST /resume/blocks { courseIds, projectIds, researchIds, experienceIds, activityIds, careerGoals, instructions? }
 // One block of bullet points per course, project and research (REQ-RES-2).
 // To regenerate a single block, send just that one (REQ-RES-5), optionally
 // with the student's own instructions for how to write it.

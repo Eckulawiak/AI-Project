@@ -27,7 +27,7 @@ const CareerGoalsInput: React.FC<Props> = ({ goals, onChange }) => {
             aria-label={`Career goal ${i + 1}`}
             value={goal}
             maxLength={GOAL_LIMITS.goal}
-            placeholder={i === 0 ? "e.g. Software Engineer" : "Another goal"}
+            placeholder={i === 0 ? "e.g. Registered Nurse, Marketing Coordinator" : "Another goal"}
             onChange={(e) => set(i, e.target.value)}
           />
           {goals.length > 1 && (

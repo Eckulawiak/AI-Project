@@ -1,0 +1,252 @@
+// The parts of the resume the AI never writes: contact details, education
+// and certifications. (Grouped skills are a separate feature still to come.) Typed once, saved with one button, and
+// placed on every download as they are. None of it is sent to the AI.
+import React, { useEffect, useState } from "react";
+import {
+  DETAILS_LIMITS as L,
+  getDetails,
+  saveDetails,
+  type Certification,
+  type EducationEntry,
+  type ResumeDetails,
+  type ResumeHeader,
+} from "../services/resumeApi";
+import "./ResumeInputs.css";
+
+interface Props {
+  header: ResumeHeader | null;
+  // the details as last loaded or saved, for the template preview
+  onChange: (details: ResumeDetails) => void;
+}
+
+type Form = Omit<ResumeDetails, "updatedAt">;
+
+const EMPTY_EDU: EducationEntry = {
+  institution: "",
+  location: "",
+  degree: "",
+  field: "",
+  startDate: "",
+  endDate: "",
+  honors: "",
+  coursework: "",
+};
+const EMPTY_CERT: Certification = { name: "", issuer: "", date: "", description: "" };
+
+const toForm = (d: ResumeDetails, header: ResumeHeader | null): Form => ({
+  phone: d.phone,
+  location: d.location,
+  contactEmail: d.contactEmail,
+  linkedinUrl: d.linkedinUrl,
+  websiteUrl: d.websiteUrl,
+  // nothing saved yet: start from the student's QU degree
+  education: d.education.length
+    ? d.education
+    : [{ ...EMPTY_EDU, institution: "Quinnipiac University", location: "Hamden, CT", field: header?.major ?? "" }],
+  certifications: d.certifications,
+});
+
+const formKey = (f: Form) => JSON.stringify(f);
+
+const ResumeDetailsForm: React.FC<Props> = ({ header, onChange }) => {
+  const [form, setForm] = useState<Form | null>(null);
+  const [savedKey, setSavedKey] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [savedNote, setSavedNote] = useState(false);
+
+  // Load once the header is known, so the first education entry can start
+  // from the student's major.
+  const headerReady = header !== null;
+  useEffect(() => {
+    if (!headerReady || form) return;
+    getDetails()
+      .then((d) => {
+        const f = toForm(d, header);
+        setForm(f);
+        setSavedKey(d.updatedAt ? formKey(f) : "");
+        onChange(d);
+      })
+      .catch((e: Error) => {
+        setLoadError(e.message || "Couldn't load your resume details.");
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [headerReady]);
+
+  if (loadError)
+    return (
+      <section className="rp-panel rd-panel">
+        <h2 className="card-title">Resume details</h2>
+        <p className="ri-error">{loadError}</p>
+      </section>
+    );
+  if (!form)
+    return (
+      <section className="rp-panel rd-panel">
+        <h2 className="card-title">Resume details</h2>
+        <p className="ri-hint">Loading your resume details…</p>
+      </section>
+    );
+
+  const dirty = formKey(form) !== savedKey;
+  const set = (patch: Partial<Form>) => {
+    setForm({ ...form, ...patch });
+    setSavedNote(false);
+  };
+  const setAt = <K extends "education" | "certifications">(
+    key: K,
+    i: number,
+    patch: Partial<Form[K][number]>,
+  ) => set({ [key]: form[key].map((x, j) => (j === i ? { ...x, ...patch } : x)) } as Partial<Form>);
+  const removeAt = (key: "education" | "certifications", i: number) =>
+    set({ [key]: (form[key] as unknown[]).filter((_, j) => j !== i) } as Partial<Form>);
+
+  const save = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      const saved = await saveDetails(form);
+      const f = toForm(saved, header);
+      setForm(f);
+      setSavedKey(formKey(f));
+      setSavedNote(true);
+      onChange(saved);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't save your resume details.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const input = (
+    id: string,
+    label: string,
+    value: string,
+    onValue: (v: string) => void,
+    max: number,
+    placeholder = "",
+  ) => (
+    <div>
+      <label className="ri-label" htmlFor={id}>
+        {label}
+      </label>
+      <input
+        id={id}
+        className="ri-input"
+        value={value}
+        maxLength={max}
+        placeholder={placeholder}
+        onChange={(e) => onValue(e.target.value)}
+      />
+    </div>
+  );
+
+  return (
+    <section className="rp-panel rd-panel" aria-labelledby="rd-title">
+      <div className="rd-head">
+        <div>
+          <h2 id="rd-title" className="card-title">
+            Resume details
+          </h2>
+          <p className="ri-hint">
+            Contact info, education and certifications go on your resume exactly as you type them. They're never sent to the AI.
+          </p>
+        </div>
+        <div className="rd-save">
+          {savedNote && !dirty && (
+            <span className="rp-save-status" role="status">
+              <i className="bi bi-cloud-check" aria-hidden="true" /> Saved
+            </span>
+          )}
+          <button
+            type="button"
+            className="btn-generate"
+            onClick={() => void save()}
+            disabled={!dirty || saving}
+          >
+            {saving ? "Saving…" : "Save details"}
+          </button>
+        </div>
+      </div>
+      {error && (
+        <p className="ri-error" role="alert">
+          {error}
+        </p>
+      )}
+
+      <details className="rd-group" open>
+        <summary>Contact</summary>
+        <div className="ri-field-row">
+          {input("rd-email", "Email", form.contactEmail, (v) => set({ contactEmail: v }), L.email, header?.email || "you@example.com")}
+          {input("rd-phone", "Phone", form.phone, (v) => set({ phone: v }), L.phone, "e.g. 203.555.0100")}
+          {input("rd-location", "City, state", form.location, (v) => set({ location: v }), L.location, "e.g. Hamden, CT")}
+        </div>
+        <div className="ri-field-row">
+          {input("rd-linkedin", "LinkedIn", form.linkedinUrl, (v) => set({ linkedinUrl: v }), L.url, "linkedin.com/in/you")}
+          {input("rd-website", "Website or portfolio", form.websiteUrl, (v) => set({ websiteUrl: v }), L.url, "yourname.com")}
+        </div>
+        <p className="ri-hint rd-note">Leave the email blank to use your QU email.</p>
+      </details>
+
+      <details className="rd-group" open={form.education.length > 0}>
+        <summary>Education ({form.education.length})</summary>
+        {form.education.map((e, i) => (
+          <fieldset className="rd-item" key={i}>
+            <legend className="sr-only">School {i + 1}</legend>
+            <div className="ri-field-row">
+              {input(`rd-edu-${i}-inst`, "School", e.institution, (v) => setAt("education", i, { institution: v }), L.institution, "e.g. Quinnipiac University")}
+              {input(`rd-edu-${i}-loc`, "Location", e.location, (v) => setAt("education", i, { location: v }), L.location, "e.g. Hamden, CT")}
+            </div>
+            <div className="ri-field-row">
+              {input(`rd-edu-${i}-deg`, "Degree", e.degree, (v) => setAt("education", i, { degree: v }), L.degree, "e.g. Bachelor of Science")}
+              {input(`rd-edu-${i}-field`, "Major or field", e.field, (v) => setAt("education", i, { field: v }), L.field, "e.g. Nursing, Marketing, Psychology")}
+            </div>
+            <div className="ri-field-row">
+              {input(`rd-edu-${i}-start`, "Start (optional)", e.startDate, (v) => setAt("education", i, { startDate: v }), L.date, "e.g. Aug 2022")}
+              {input(`rd-edu-${i}-end`, "Graduation", e.endDate, (v) => setAt("education", i, { endDate: v }), L.date, "e.g. May 2026")}
+              {/* GPA field would go here */}
+            </div>
+            {input(`rd-edu-${i}-honors`, "Honors (optional)", e.honors, (v) => setAt("education", i, { honors: v }), L.honors, "e.g. Dean's List: Fall 2023, Spring 2025")}
+            {input(`rd-edu-${i}-courses`, "Relevant coursework (optional)", e.coursework, (v) => setAt("education", i, { coursework: v }), L.coursework, "e.g. Public Relations, Health Policy, Statistics")}
+            <button type="button" className="ri-link-btn rd-remove" onClick={() => removeAt("education", i)}>
+              <i className="bi bi-trash" aria-hidden="true" /> Remove this school
+            </button>
+          </fieldset>
+        ))}
+        {form.education.length < L.maxEducation && (
+          <button type="button" className="ri-link-btn" onClick={() => set({ education: [...form.education, { ...EMPTY_EDU }] })}>
+            <i className="bi bi-plus-lg" aria-hidden="true" /> Add a school or degree
+          </button>
+        )}
+      </details>
+
+      <details className="rd-group" open={form.certifications.length > 0}>
+        <summary>Certifications ({form.certifications.length})</summary>
+        {form.certifications.map((c, i) => (
+          <fieldset className="rd-item" key={i}>
+            <legend className="sr-only">Certification {i + 1}</legend>
+            <div className="ri-field-row">
+              {input(`rd-cert-${i}-name`, "Certification", c.name, (v) => setAt("certifications", i, { name: v }), L.certName, "e.g. CPR and First Aid")}
+              {input(`rd-cert-${i}-issuer`, "Issued by (optional)", c.issuer, (v) => setAt("certifications", i, { issuer: v }), L.issuer, "e.g. American Red Cross")}
+              {input(`rd-cert-${i}-date`, "Date (optional)", c.date, (v) => setAt("certifications", i, { date: v }), L.date, "e.g. March 2026")}
+            </div>
+            {input(`rd-cert-${i}-desc`, "What it covers (optional)", c.description, (v) => setAt("certifications", i, { description: v }), L.certDescription, "e.g. Adult, child and infant CPR")}
+            <button type="button" className="ri-link-btn rd-remove" onClick={() => removeAt("certifications", i)}>
+              <i className="bi bi-trash" aria-hidden="true" /> Remove this certification
+            </button>
+          </fieldset>
+        ))}
+        {form.certifications.length < L.maxCertifications && (
+          <button type="button" className="ri-link-btn" onClick={() => set({ certifications: [...form.certifications, { ...EMPTY_CERT }] })}>
+            <i className="bi bi-plus-lg" aria-hidden="true" /> Add a certification
+          </button>
+        )}
+      </details>
+
+      {/* Grouped skills (a separate feature) would go here */}
+    </section>
+  );
+};
+
+export default ResumeDetailsForm;

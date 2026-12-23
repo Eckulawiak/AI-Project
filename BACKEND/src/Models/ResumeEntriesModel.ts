@@ -1,6 +1,8 @@
 // Saved resume entries a student adds once and picks when generating:
-// projects (student_projects) and research (student_research). Both have
-// a title, description, results and tools/skills. Every query is scoped
+// projects (student_projects), research (student_research), work
+// experience (student_experience) and activities (student_activities).
+// All have a title, organization, location, dates, description, results
+// and tools/skills. Every query is scoped
 // to the signed-in student, so one student can never read or change
 // another student's entries.
 import { supabase } from "../Database/supabaseClient.js";
@@ -8,6 +10,9 @@ import { supabase } from "../Database/supabaseClient.js";
 export const ENTRY_LIMITS = {
   maxEntries: 25,
   title: 120,
+  organization: 120,
+  location: 80,
+  date: 40,
   description: 1000,
   results: 1000,
   maxSkills: 15,
@@ -17,6 +22,10 @@ export const ENTRY_LIMITS = {
 export type ResumeEntry = {
   id: number;
   title: string;
+  organization: string | null;
+  location: string | null;
+  startDate: string | null;
+  endDate: string | null;
   description: string | null;
   results: string | null;
   skills: string[];
@@ -26,17 +35,26 @@ export type ResumeEntry = {
 
 export type EntryInput = {
   title: string;
+  organization: string | null;
+  location: string | null;
+  start_date: string | null;
+  end_date: string | null;
   description: string | null;
   results: string | null;
   skills: string[];
 };
 
-const COLUMNS = "id, title, description, results, skills, created_at, updated_at";
+const COLUMNS =
+  "id, title, organization, location, start_date, end_date, description, results, skills, created_at, updated_at";
 
 function toEntry(row: any): ResumeEntry {
   return {
     id: row.id,
     title: row.title,
+    organization: row.organization ?? null,
+    location: row.location ?? null,
+    startDate: row.start_date ?? null,
+    endDate: row.end_date ?? null,
     description: row.description ?? null,
     results: row.results ?? null,
     skills: Array.isArray(row.skills) ? row.skills : [],
@@ -58,7 +76,7 @@ const optionalText = (
 };
 
 // Returns the cleaned input, or an error message for the student.
-// noun is "project" or "research", for the messages.
+// noun is "project", "research", "job" or "activity", for the messages.
 export function parseEntryInput(
   body: unknown,
   noun: string,
@@ -68,6 +86,15 @@ export function parseEntryInput(
   if (!title) return { error: `Give your ${noun} a title.` };
   if (title.length > ENTRY_LIMITS.title)
     return { error: `Keep the title under ${ENTRY_LIMITS.title} characters.` };
+
+  const organization = optionalText(b.organization, ENTRY_LIMITS.organization, "Organization");
+  if ("error" in organization) return organization;
+  const location = optionalText(b.location, ENTRY_LIMITS.location, "Location");
+  if ("error" in location) return location;
+  const startDate = optionalText(b.startDate, ENTRY_LIMITS.date, "Start date");
+  if ("error" in startDate) return startDate;
+  const endDate = optionalText(b.endDate, ENTRY_LIMITS.date, "End date");
+  if ("error" in endDate) return endDate;
 
   const description = optionalText(b.description, ENTRY_LIMITS.description, "Description");
   if ("error" in description) return description;
@@ -92,12 +119,27 @@ export function parseEntryInput(
     return { error: `Keep each skill under ${ENTRY_LIMITS.skill} characters.` };
 
   return {
-    input: { title, description: description.text, results: results.text, skills },
+    input: {
+      title,
+      organization: organization.text,
+      location: location.text,
+      start_date: startDate.text,
+      end_date: endDate.text,
+      description: description.text,
+      results: results.text,
+      skills,
+    },
   };
 }
 
 // Queries for one table of entries.
-export function entryStore(table: "student_projects" | "student_research") {
+export type EntryTable =
+  | "student_projects"
+  | "student_research"
+  | "student_experience"
+  | "student_activities";
+
+export function entryStore(table: EntryTable) {
   return {
     async list(studentId: number): Promise<ResumeEntry[]> {
       const { data, error } = await supabase

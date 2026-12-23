@@ -1,0 +1,222 @@
+// The parts of a resume the AI never writes (student_resume_details, one
+// row per student): contact details, education entries and
+// certifications. Grouped skills are a separate feature still to come. The
+// student types them once on the Resume page and
+// they go on every download as they are. None of it is sent to the AI.
+import { supabase } from "../Database/supabaseClient.js";
+
+export type EducationEntry = {
+  institution: string;
+  location: string;
+  degree: string; // "Bachelor of Science"
+  field: string; // "Software Engineering"
+  startDate: string;
+  endDate: string; // or expected graduation, "May 2026"
+  // GPA would go here (gpa: string), shown as "GPA: 3.45" after the degree
+  honors: string; // "Dean's List: Fall 2023, Spring 2025"
+  coursework: string; // "Algorithms, Databases, Cloud Computing"
+};
+
+export type Certification = {
+  name: string;
+  issuer: string;
+  date: string;
+  description: string;
+};
+
+export type ResumeDetails = {
+  phone: string;
+  location: string;
+  contactEmail: string;
+  linkedinUrl: string;
+  websiteUrl: string;
+  education: EducationEntry[];
+  certifications: Certification[];
+  updatedAt: string | null;
+};
+
+export const DETAILS_LIMITS = {
+  phone: 30,
+  location: 80,
+  email: 120,
+  url: 200,
+  maxEducation: 5,
+  institution: 120,
+  degree: 80,
+  field: 120,
+  date: 40,
+  honors: 300,
+  coursework: 600,
+  maxCertifications: 15,
+  certName: 120,
+  issuer: 120,
+  certDescription: 300,
+};
+
+export const EMPTY_DETAILS: ResumeDetails = {
+  phone: "",
+  location: "",
+  contactEmail: "",
+  linkedinUrl: "",
+  websiteUrl: "",
+  education: [],
+  certifications: [],
+  updatedAt: null,
+};
+
+class DetailsError extends Error {}
+
+const text = (value: unknown, max: number, what: string) => {
+  if (value == null) return "";
+  if (typeof value !== "string") throw new DetailsError(`${what} must be text.`);
+  const t = value.replace(/\s+/g, " ").trim();
+  if (t.length > max) throw new DetailsError(`Keep the ${what.toLowerCase()} under ${max} characters.`);
+  return t;
+};
+
+const list = (value: unknown, max: number, what: string): unknown[] => {
+  if (value == null) return [];
+  if (!Array.isArray(value)) throw new DetailsError(`${what} must be a list.`);
+  if (value.length > max) throw new DetailsError(`List up to ${max} ${what.toLowerCase()}.`);
+  return value;
+};
+
+// "linkedin.com/in/jordan" -> "https://linkedin.com/in/jordan". Only web
+// addresses, so a javascript: or mailto: link can't end up in the file.
+export function cleanUrl(value: unknown, what: string): string {
+  const t = text(value, DETAILS_LIMITS.url, what);
+  if (!t) return "";
+  const withScheme = /^https?:\/\//i.test(t) ? t : `https://${t}`;
+  let url: URL;
+  try {
+    url = new URL(withScheme);
+  } catch {
+    throw new DetailsError(`${what} doesn't look like a web address.`);
+  }
+  if (!/^https?:$/.test(url.protocol) || !url.hostname.includes("."))
+    throw new DetailsError(`${what} doesn't look like a web address.`);
+  return withScheme;
+}
+
+// Returns the cleaned details, or an error message for the student.
+// Blank entries (nothing filled in) are dropped.
+export function parseDetails(body: unknown): { details: ResumeDetails } | { error: string } {
+  const b = (body ?? {}) as Record<string, unknown>;
+  const L = DETAILS_LIMITS;
+  try {
+    const contactEmail = text(b.contactEmail, L.email, "Email");
+    if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail))
+      throw new DetailsError("Email doesn't look like an email address.");
+
+    const education: EducationEntry[] = [];
+    for (const raw of list(b.education, L.maxEducation, "Schools")) {
+      const e = (raw ?? {}) as Record<string, unknown>;
+      const entry: EducationEntry = {
+        institution: text(e.institution, L.institution, "School name"),
+        location: text(e.location, L.location, "School location"),
+        degree: text(e.degree, L.degree, "Degree"),
+        field: text(e.field, L.field, "Field of study"),
+        startDate: text(e.startDate, L.date, "Start date"),
+        endDate: text(e.endDate, L.date, "Graduation date"),
+        honors: text(e.honors, L.honors, "Honors"),
+        coursework: text(e.coursework, L.coursework, "Coursework"),
+      };
+      if (Object.values(entry).every((v) => !v)) continue;
+      if (!entry.institution) throw new DetailsError("Give each school a name.");
+      education.push(entry);
+    }
+
+    const certifications: Certification[] = [];
+    for (const raw of list(b.certifications, L.maxCertifications, "Certifications")) {
+      const c = (raw ?? {}) as Record<string, unknown>;
+      const cert: Certification = {
+        name: text(c.name, L.certName, "Certification name"),
+        issuer: text(c.issuer, L.issuer, "Issuer"),
+        date: text(c.date, L.date, "Date earned"),
+        description: text(c.description, L.certDescription, "Certification description"),
+      };
+      if (Object.values(cert).every((v) => !v)) continue;
+      if (!cert.name) throw new DetailsError("Give each certification a name.");
+      certifications.push(cert);
+    }
+
+    return {
+      details: {
+        phone: text(b.phone, L.phone, "Phone"),
+        location: text(b.location, L.location, "Location"),
+        contactEmail,
+        linkedinUrl: cleanUrl(b.linkedinUrl, "LinkedIn"),
+        websiteUrl: cleanUrl(b.websiteUrl, "Website"),
+        education,
+        certifications,
+        updatedAt: null,
+      },
+    };
+  } catch (e) {
+    if (e instanceof DetailsError) return { error: e.message };
+    throw e;
+  }
+}
+
+const COLUMNS =
+  "phone, location, contact_email, linkedin_url, website_url, education, certifications, updated_at";
+
+const arr = <T>(v: unknown) => (Array.isArray(v) ? (v as T[]) : []);
+
+function toDetails(row: any): ResumeDetails {
+  if (!row) return { ...EMPTY_DETAILS };
+  return {
+    phone: row.phone ?? "",
+    location: row.location ?? "",
+    contactEmail: row.contact_email ?? "",
+    linkedinUrl: row.linkedin_url ?? "",
+    websiteUrl: row.website_url ?? "",
+    education: arr<EducationEntry>(row.education),
+    certifications: arr<Certification>(row.certifications),
+    updatedAt: row.updated_at ?? null,
+  };
+}
+
+export async function getDetails(studentId: number): Promise<ResumeDetails> {
+  const { data, error } = await supabase
+    .from("student_resume_details")
+    .select(COLUMNS)
+    .eq("student_id", studentId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return toDetails(data);
+}
+
+// Details for the download. A database without the table yet (migration
+// not run) still exports, just without them.
+export async function getDetailsForExport(studentId: number): Promise<ResumeDetails> {
+  try {
+    return await getDetails(studentId);
+  } catch (e) {
+    console.warn("Resume details unavailable for export:", e);
+    return { ...EMPTY_DETAILS };
+  }
+}
+
+export async function saveDetails(studentId: number, d: ResumeDetails): Promise<ResumeDetails> {
+  const { data, error } = await supabase
+    .from("student_resume_details")
+    .upsert(
+      {
+        student_id: studentId,
+        phone: d.phone || null,
+        location: d.location || null,
+        contact_email: d.contactEmail || null,
+        linkedin_url: d.linkedinUrl || null,
+        website_url: d.websiteUrl || null,
+        education: d.education,
+        certifications: d.certifications,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "student_id" },
+    )
+    .select(COLUMNS)
+    .single();
+  if (error) throw new Error(error.message);
+  return toDetails(data);
+}

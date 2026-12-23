@@ -11,7 +11,7 @@ export type DraftBullet = { text: string; edited: boolean };
 
 export type DraftBlock = {
   key: string;
-  kind: "course" | "project" | "research";
+  kind: "course" | "project" | "research" | "experience" | "activity";
   refId: number;
   heading: string;
   bullets: DraftBullet[];
@@ -44,6 +44,8 @@ export const sameContent = (a: DraftBlock[], b: DraftBlock[]) => {
 export const bulletCount = (blocks: DraftBlock[]) =>
   blocks.reduce((n, b) => n + b.bullets.length, 0);
 
+const BLOCK_KINDS: unknown[] = ["course", "project", "research", "experience", "activity"];
+
 export const DRAFT_LIMITS = { maxBlocks: 40, maxBullets: 8, bullet: 400, heading: 200 };
 
 export function parseDraft(body: unknown): { blocks: DraftBlock[] } | { error: string } {
@@ -58,11 +60,11 @@ export function parseDraft(body: unknown): { blocks: DraftBlock[] } | { error: s
     const kind = b?.kind;
     const refId = Number(b?.refId);
     if (
-      (kind !== "course" && kind !== "project" && kind !== "research") ||
+      !BLOCK_KINDS.includes(kind) ||
       !Number.isInteger(refId) ||
       refId <= 0
     )
-      return { error: "Each section needs a course, project or research." };
+      return { error: "Each section needs a course, project, research, job or activity." };
     const key = `${kind}:${refId}`;
     if (seen.has(key)) continue;
     seen.add(key);

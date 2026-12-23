@@ -3,7 +3,7 @@
 import { ApiError, apiClient, apiDownload, apiSendOnExit } from "./apiClient";
 import type { StudentProfile } from "../career/careerData";
 
-export type BlockKind = "course" | "project" | "research";
+export type BlockKind = "course" | "project" | "research" | "experience" | "activity";
 
 // One section of the resume as the server returns it.
 export interface GeneratedBlock {
@@ -40,6 +40,8 @@ export interface BlocksRequest {
   courseIds: number[];
   projectIds: number[];
   researchIds: number[];
+  experienceIds: number[];
+  activityIds: number[];
   careerGoals: string[];
   // the student's own instructions, when regenerating one section
   instructions?: string;
@@ -107,3 +109,62 @@ export const downloadResume = (format: ExportFormat, template: ResumeTemplate) =
     `/api/resume/export?format=${format}&template=${template}`,
     `Resume.${format}`,
   );
+
+// --- resume details: what the AI never writes ---
+
+export interface EducationEntry {
+  institution: string;
+  location: string;
+  degree: string;
+  field: string;
+  startDate: string;
+  endDate: string;
+  // GPA would go here (gpa: string)
+  honors: string;
+  coursework: string;
+}
+
+export interface Certification {
+  name: string;
+  issuer: string;
+  date: string;
+  description: string;
+}
+
+export interface ResumeDetails {
+  phone: string;
+  location: string;
+  contactEmail: string;
+  linkedinUrl: string;
+  websiteUrl: string;
+  education: EducationEntry[];
+  certifications: Certification[];
+  updatedAt: string | null;
+}
+
+// Same limits the server checks (ResumeDetailsModel.DETAILS_LIMITS).
+export const DETAILS_LIMITS = {
+  phone: 30,
+  location: 80,
+  email: 120,
+  url: 200,
+  maxEducation: 5,
+  institution: 120,
+  degree: 80,
+  field: 120,
+  date: 40,
+  honors: 300,
+  coursework: 600,
+  maxCertifications: 15,
+  certName: 120,
+  issuer: 120,
+  certDescription: 300,
+};
+
+export const getDetails = () => apiClient<ResumeDetails>("/api/resume/details");
+
+export const saveDetails = (details: Omit<ResumeDetails, "updatedAt">) =>
+  apiClient<ResumeDetails>("/api/resume/details", {
+    method: "PUT",
+    body: JSON.stringify(details),
+  });
