@@ -3,8 +3,32 @@ import { redactSensitive } from "./aiSafety.js";
 import { TIMEOUTS } from "./timeouts.js";
 
 // Server-side OpenRouter gateway with the same model cascade as the resume
-// generator (VITE_MODEL_ID_1 -> 2 -> 3). Returns null when every model
+// generator (VITE_MODEL_ID_1 -> 2 -> 3 ...). Returns null when every model
 // fails, so callers can carry on without AI.
+
+// Last resort after the configured models: OpenRouter's free router, which
+// sends the request to whichever free model is up right now. Free models
+// often fail together (one provider down, a shared upstream pool rate
+// limited), so this catches the cases where all the named ones are out.
+// Set AI_FALLBACK_MODEL in BACKEND/.env to another model, or to "none" to
+// turn it off.
+const DEFAULT_FALLBACK_MODEL = "openrouter/free";
+
+// The models to try, in order: VITE_MODEL_ID_1 up to VITE_MODEL_ID_9 (gaps
+// are skipped), then the fallback model if it isn't in the list already.
+export function configuredModels(env: NodeJS.ProcessEnv = process.env): string[] {
+  const models: string[] = [];
+  for (let i = 1; i <= 9; i++) {
+    const id = env[`VITE_MODEL_ID_${i}`]?.trim();
+    if (id && !models.includes(id)) models.push(id);
+  }
+  if (models.length === 0) return models;
+  const fallback = (env.AI_FALLBACK_MODEL ?? DEFAULT_FALLBACK_MODEL).trim();
+  if (fallback && fallback.toLowerCase() !== "none" && !models.includes(fallback)) {
+    models.push(fallback);
+  }
+  return models;
+}
 
 type LogFeature = "RESUME" | "SKILL_SUGGEST" | "INTERVIEW";
 
@@ -102,11 +126,7 @@ export async function completeWithFallback(
 ): Promise<string | null> {
   const apiKey = process.env.AIAPIKEY;
   const url = process.env.OPEN_ROUTER_URL;
-  const models = [
-    process.env.VITE_MODEL_ID_1,
-    process.env.VITE_MODEL_ID_2,
-    process.env.VITE_MODEL_ID_3,
-  ].filter(Boolean) as string[];
+  const models = configuredModels();
 
   if (!apiKey || !url || models.length === 0) {
     console.warn("OpenRouter is not configured; skipping AI request.");
@@ -184,7 +204,8 @@ export async function completeWithFallback(
 
       logAiUsage({
         feature,
-        model,
+        // a router such as openrouter/free reports the model it picked
+        model: typeof reply.result?.model === "string" ? reply.result.model : model,
         latency_ms: Date.now() - started,
         success: true,
         fell_back: model !== models[0],

@@ -261,6 +261,10 @@ export async function suggestForCareerGoal(input: {
       // The free models are slow and this answer is long JSON.
       timeoutMs: TIMEOUTS.skillSuggestModel,
       totalTimeoutMs: TIMEOUTS.skillSuggestTotal,
+      // Reasoning models (the free Nemotrons) can think for most of a
+      // minute before writing anything and then time out; a short think
+      // is plenty for a list of skills and certifications.
+      lightReasoning: true,
       validate: (t) => {
         parsed = parseSuggestions(t, input);
         if (parsed.length === 0) throw new Error("No usable suggestions");

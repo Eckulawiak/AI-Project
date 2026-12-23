@@ -13,8 +13,12 @@ process.env.OPEN_ROUTER_URL = "https://openrouter.test/api/v1/chat/completions";
 process.env.VITE_MODEL_ID_1 = "model/one";
 process.env.VITE_MODEL_ID_2 = "model/two";
 delete process.env.VITE_MODEL_ID_3;
+// the tests below are about the two models above; the fallback has its own
+process.env.AI_FALLBACK_MODEL = "none";
 
-const { completeWithFallback, buildOpenRouterBody } = await import("./openRouter.js");
+const { completeWithFallback, buildOpenRouterBody, configuredModels } = await import(
+  "./openRouter.js"
+);
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -141,5 +145,55 @@ test("after the first model times out, the backup model answers", async () => {
     assert.deepEqual(models, ["model/one", "model/two"]);
   } finally {
     globalThis.fetch = real;
+  }
+});
+
+test("the free router is tried after the configured models by default", () => {
+  assert.deepEqual(configuredModels({ VITE_MODEL_ID_1: "a/one:free", VITE_MODEL_ID_3: "c/three:free" }), [
+    "a/one:free",
+    "c/three:free",
+    "openrouter/free",
+  ]);
+  // more than three models, duplicates dropped
+  assert.deepEqual(
+    configuredModels({
+      VITE_MODEL_ID_1: "a",
+      VITE_MODEL_ID_2: "b",
+      VITE_MODEL_ID_3: "c",
+      VITE_MODEL_ID_4: "d",
+      VITE_MODEL_ID_5: "a",
+      AI_FALLBACK_MODEL: "d",
+    }),
+    ["a", "b", "c", "d"],
+  );
+  assert.deepEqual(configuredModels({ VITE_MODEL_ID_1: "a", AI_FALLBACK_MODEL: "none" }), ["a"]);
+  assert.deepEqual(configuredModels({ VITE_MODEL_ID_1: "a", AI_FALLBACK_MODEL: "x/y" }), ["a", "x/y"]);
+  // no models configured: AI stays off, the fallback alone doesn't turn it on
+  assert.deepEqual(configuredModels({}), []);
+});
+
+test("when every named model fails, the free router answers", async () => {
+  process.env.AI_FALLBACK_MODEL = "openrouter/free";
+  const fake = fakeOpenRouter([
+    () => json(502, { error: { message: "Provider returned error" } }),
+    () => json(500, { error: { message: "Provider returned error" } }),
+    () => json(200, { model: "z-ai/glm-5.3:free", choices: [{ message: { content: "- Picked by the router" } }] }),
+  ]);
+  try {
+    const failures: string[] = [];
+    const text = await completeWithFallback("prompt", {
+      feature: "SKILL_SUGGEST",
+      totalTimeoutMs: 45000,
+      failures: failures as never,
+    });
+    assert.equal(text, "- Picked by the router");
+    assert.deepEqual(failures, ["error", "error"]);
+    assert.deepEqual(
+      fake.calls.map((c) => c.model),
+      ["model/one", "model/two", "openrouter/free"],
+    );
+  } finally {
+    process.env.AI_FALLBACK_MODEL = "none";
+    fake.restore();
   }
 });
