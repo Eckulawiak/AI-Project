@@ -5,9 +5,8 @@
 //
 // Content (the same in both formats and both templates): name and contact
 // line at the top (email, phone, location, LinkedIn, website),
-// then Education (its Relevant Coursework line lists the classes on the
-// resume), then one section per kind of block (Academic Highlights,
-// Projects, Research, Experience, Activities & Leadership) in
+// then Education, then one section per kind of block (Relevant
+// Coursework, Projects, Research, Experience, Activities & Leadership) in
 // the order the student arranged them, then Certifications, Notable
 // Achievements and the student's own custom sections. Contact details,
 // education, certifications, achievements and custom sections come from the
@@ -66,7 +65,7 @@ export type ResumeHeader = {
   school: string | null;
 };
 
-// A labeled line: "Honors: Dean's List", "Relevant Coursework: Pharmacology"
+// A labeled line: "Honors: Dean's List", "CPR and First Aid: (Red Cross)"
 export type LabeledLine = { label: string; text: string };
 
 // One entry: a bold heading with an optional right-aligned note (dates or
@@ -94,7 +93,7 @@ export type ResumeContent = {
 export type EntryMeta = Pick<SavedEntry, "organization" | "location" | "startDate" | "endDate">;
 
 const SECTION_TITLE: Record<DraftBlock["kind"], string> = {
-  course: "Academic Highlights",
+  course: "Relevant Coursework",
   project: "Projects",
   research: "Research",
   experience: "Experience",
@@ -134,49 +133,17 @@ export function contactParts(header: ResumeHeader, details: ResumeDetails): Cont
   return parts;
 }
 
-// "NUR 210: Health Assessment" -> "Health Assessment": the classes on the
-// resume (course sections with bullet points), for the Relevant Coursework
-// line under Education.
-export function courseNames(blocks: DraftBlock[]): string[] {
-  const names = blocks
-    .filter((b) => b.kind === "course" && b.bullets.some((x) => x.text.trim()))
-    .map((b) => b.heading.replace(/^[^:]*:\s*/, "").trim())
-    .filter(Boolean);
-  return [...new Set(names)];
-}
-
-// The QU entry gets the Relevant Coursework line (the classes come from
-// QU's catalog); without one, the first school does.
-function educationEntries(
-  header: ResumeHeader,
-  details: ResumeDetails,
-  courses: string[],
-): ResumeEntry[] {
-  const coursework: LabeledLine[] = courses.length
-    ? [{ label: "Relevant Coursework", text: courses.join(", ") }]
-    : [];
+function educationEntries(header: ResumeHeader, details: ResumeDetails): ResumeEntry[] {
   if (details.education.length === 0) {
     const detail = [header.major, header.school].filter(Boolean).join(", ");
-    return [
-      {
-        heading: UNIVERSITY,
-        ...(detail ? { detail } : {}),
-        ...(coursework.length ? { lines: coursework } : {}),
-        bullets: [],
-      },
-    ];
+    return [{ heading: UNIVERSITY, ...(detail ? { detail } : {}), bullets: [] }];
   }
-  const quIndex = Math.max(
-    0,
-    details.education.findIndex((e) => /quinnipiac/i.test(e.institution)),
-  );
-  return details.education.map((e, i) => {
+  return details.education.map((e) => {
     const degree = [e.degree, e.field].filter(Boolean).join(", ");
     // GPA would go here, after the degree: "Bachelor of Science, Software Engineering. GPA: 3.45"
     const detail = degree;
     const lines: LabeledLine[] = [];
     if (e.honors) lines.push({ label: "Honors", text: e.honors });
-    if (i === quIndex) lines.push(...coursework);
     const when = dateRange(e.startDate, e.endDate);
     return {
       heading: e.institution,
@@ -245,7 +212,7 @@ export function buildResumeContent(
   return {
     header,
     contact: contactParts(header, details),
-    education: educationEntries(header, details, courseNames(blocks)),
+    education: educationEntries(header, details),
     sections,
   };
 }

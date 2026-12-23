@@ -84,7 +84,7 @@ test("sections follow the student's order and leave out empty ones", () => {
     content.sections.map((s) => [s.title, s.entries.map((e) => e.heading)]),
     [
       ["Projects", ["Campus Dining App", "Budget Tracker"]],
-      ["Academic Highlights", ["SER 225: Intro to Software Development"]],
+      ["Relevant Coursework", ["SER 225: Intro to Software Development"]],
       ["Research", ["Sleep and Study Habits"]],
     ],
   );
@@ -150,7 +150,6 @@ test("resume details and entry dates fill in the full resume", () => {
       detailRight: "May 2026",
       lines: [
         { label: "Honors", text: "Dean's List: Fall 2023" },
-        { label: "Relevant Coursework", text: "Intro to Software Development" },
       ],
       bullets: [],
     },
@@ -158,7 +157,7 @@ test("resume details and entry dates fill in the full resume", () => {
   const titles = content.sections.map((s) => s.title);
   assert.deepEqual(titles, [
     "Projects",
-    "Academic Highlights",
+    "Relevant Coursework",
     "Research",
     "Experience",
     "Activities & Leadership",
@@ -192,7 +191,6 @@ test("the full resume renders in both formats and templates", async () => {
       "linkedin.com/in/jordan",
       "TSR Electric",
       "Summer 2024 – Summer 2025",
-      "Relevant Coursework",
       "AWS Cloud Practitioner",
       "Best Paper Award",
       "Habitat for Humanity",

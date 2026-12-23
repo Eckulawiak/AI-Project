@@ -71,7 +71,6 @@ create index if not exists student_activities_student_idx
 
 -- education:      [{ "institution", "location", "degree", "field",
 --                    "startDate", "endDate", "honors" }]
---                  (Relevant Coursework comes from the classes on the resume)
 --                  (a "gpa" key would go here, after "endDate")
 -- certifications: [{ "name", "issuer", "date", "description" }]
 -- achievements:   [{ "title", "date", "description" }]
