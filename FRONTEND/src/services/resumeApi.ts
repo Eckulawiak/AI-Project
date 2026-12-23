@@ -121,7 +121,6 @@ export interface EducationEntry {
   endDate: string;
   // GPA would go here (gpa: string)
   honors: string;
-  coursework: string;
 }
 
 export interface Certification {
@@ -169,7 +168,6 @@ export const DETAILS_LIMITS = {
   field: 120,
   date: 40,
   honors: 300,
-  coursework: 600,
   maxCertifications: 15,
   certName: 120,
   issuer: 120,

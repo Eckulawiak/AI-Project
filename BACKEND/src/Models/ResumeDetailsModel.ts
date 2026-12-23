@@ -15,7 +15,6 @@ export type EducationEntry = {
   endDate: string; // or expected graduation, "May 2026"
   // GPA would go here (gpa: string), shown as "GPA: 3.45" after the degree
   honors: string; // "Dean's List: Fall 2023, Spring 2025"
-  coursework: string; // "Algorithms, Databases, Cloud Computing"
 };
 
 export type Certification = {
@@ -56,7 +55,6 @@ export const DETAILS_LIMITS = {
   field: 120,
   date: 40,
   honors: 300,
-  coursework: 600,
   maxCertifications: 15,
   certName: 120,
   issuer: 120,
@@ -140,7 +138,6 @@ export function parseDetails(body: unknown): { details: ResumeDetails } | { erro
         startDate: text(e.startDate, L.date, "Start date"),
         endDate: text(e.endDate, L.date, "Graduation date"),
         honors: text(e.honors, L.honors, "Honors"),
-        coursework: text(e.coursework, L.coursework, "Coursework"),
       };
       if (Object.values(entry).every((v) => !v)) continue;
       if (!entry.institution) throw new DetailsError("Give each school a name.");

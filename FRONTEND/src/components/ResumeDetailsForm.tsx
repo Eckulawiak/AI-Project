@@ -31,7 +31,6 @@ const EMPTY_EDU: EducationEntry = {
   startDate: "",
   endDate: "",
   honors: "",
-  coursework: "",
 };
 const EMPTY_CERT: Certification = { name: "", issuer: "", date: "", description: "" };
 const EMPTY_ITEM: DetailItem = { title: "", date: "", description: "" };
@@ -275,7 +274,6 @@ const ResumeDetailsForm: React.FC<Props> = ({ header, onChange }) => {
               {/* GPA field would go here */}
             </div>
             {input(`rd-edu-${i}-honors`, "Honors (optional)", e.honors, (v) => setAt("education", i, { honors: v }), L.honors, "e.g. Dean's List: Fall 2023, Spring 2025")}
-            {input(`rd-edu-${i}-courses`, "Relevant coursework (optional)", e.coursework, (v) => setAt("education", i, { coursework: v }), L.coursework, "e.g. Public Relations, Health Policy, Statistics")}
             <button type="button" className="ri-link-btn rd-remove" onClick={() => removeAt("education", i)}>
               <i className="bi bi-trash" aria-hidden="true" /> Remove this school
             </button>

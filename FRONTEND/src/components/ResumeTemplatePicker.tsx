@@ -13,7 +13,7 @@ import type { StudentProject } from "../services/projectsApi";
 import { TEMPLATES } from "../career/resumeTemplates";
 
 const SECTION_TITLE: Record<DraftBlock["kind"], string> = {
-  course: "Relevant Coursework",
+  course: "Academic Highlights",
   project: "Projects",
   research: "Research",
   experience: "Experience",
@@ -83,15 +83,37 @@ function sections(
   return out;
 }
 
-function education(header: ResumeHeader | null, details: ResumeDetails | null): Entry[] {
+// "NUR 210: Health Assessment" -> "Health Assessment": the classes on the
+// resume, for the Relevant Coursework line (same as the download).
+function courseNames(blocks: DraftBlock[]) {
+  const names = blocks
+    .filter((b) => b.kind === "course" && b.bullets.some((x) => x.text.trim()))
+    .map((b) => b.heading.replace(/^[^:]*:\s*/, "").trim())
+    .filter(Boolean);
+  return [...new Set(names)];
+}
+
+function education(
+  header: ResumeHeader | null,
+  details: ResumeDetails | null,
+  courses: string[],
+): Entry[] {
+  const coursework: Line[] = courses.length
+    ? [{ label: "Relevant Coursework", text: courses.join(", ") }]
+    : [];
   if (!details?.education.length) {
     const detail = [header?.major, header?.school].filter(Boolean).join(", ");
-    return [{ heading: UNIVERSITY, detail: detail || undefined, bullets: [] }];
+    return [{ heading: UNIVERSITY, detail: detail || undefined, lines: coursework, bullets: [] }];
   }
-  return details.education.map((e) => {
+  // the QU entry gets the line; without one, the first school does
+  const quIndex = Math.max(
+    0,
+    details.education.findIndex((e) => /quinnipiac/i.test(e.institution)),
+  );
+  return details.education.map((e, i) => {
     const lines: Line[] = [];
     if (e.honors) lines.push({ label: "Honors", text: e.honors });
-    if (e.coursework) lines.push({ label: "Relevant Coursework", text: e.coursework });
+    if (i === quIndex) lines.push(...coursework);
     return {
       heading: e.institution,
       headingRight: e.location || undefined,
@@ -185,7 +207,7 @@ export const ResumePreview: React.FC<{
       <p className="rt-contact">{contact(header, details)}</p>
     </div>
     <Section title="Education">
-      {education(header, details).map((e, i) => (
+      {education(header, details, courseNames(blocks)).map((e, i) => (
         <EntryView key={i} e={e} />
       ))}
     </Section>

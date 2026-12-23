@@ -70,7 +70,8 @@ create index if not exists student_activities_student_idx
   on student_activities (student_id, created_at);
 
 -- education:      [{ "institution", "location", "degree", "field",
---                    "startDate", "endDate", "honors", "coursework" }]
+--                    "startDate", "endDate", "honors" }]
+--                  (Relevant Coursework comes from the classes on the resume)
 --                  (a "gpa" key would go here, after "endDate")
 -- certifications: [{ "name", "issuer", "date", "description" }]
 -- achievements:   [{ "title", "date", "description" }]
