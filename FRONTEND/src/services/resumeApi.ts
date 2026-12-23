@@ -3,7 +3,7 @@
 import { ApiError, apiClient, apiDownload, apiSendOnExit } from "./apiClient";
 import type { StudentProfile } from "../career/careerData";
 
-export type BlockKind = "course" | "project" | "research";
+export type BlockKind = "course" | "project" | "research" | "experience" | "activity";
 
 // One section of the resume as the server returns it.
 export interface GeneratedBlock {
@@ -40,6 +40,8 @@ export interface BlocksRequest {
   courseIds: number[];
   projectIds: number[];
   researchIds: number[];
+  experienceIds: number[];
+  activityIds: number[];
   careerGoals: string[];
   // the student's own instructions, when regenerating one section
   instructions?: string;
@@ -76,12 +78,16 @@ export const saveDraft = (blocks: DraftBlock[], baseVersion: string | null) =>
     body: JSON.stringify({ blocks, baseVersion }),
   });
 
-// The 409 a save gets when the resume changed elsewhere, or null.
-export const savedElsewhere = (e: unknown): ResumeDraft | null => {
+// What is saved now, from the 409 a save gets when it changed elsewhere
+// (another tab or device saved first), or null for any other error.
+const conflictCurrent = <T>(e: unknown): T | null => {
   if (!(e instanceof ApiError) || e.status !== 409) return null;
-  const data = e.data as { conflict?: boolean; current?: ResumeDraft } | null;
+  const data = e.data as { conflict?: boolean; current?: T } | null;
   return data?.conflict && data.current ? data.current : null;
 };
+
+// The 409 a save gets when the resume changed elsewhere, or null.
+export const savedElsewhere = (e: unknown) => conflictCurrent<ResumeDraft>(e);
 
 // A last save as the page closes (REQ-RES-7). Fire and forget.
 export const saveDraftOnExit = (blocks: DraftBlock[], baseVersion: string | null) =>
@@ -107,3 +113,90 @@ export const downloadResume = (format: ExportFormat, template: ResumeTemplate) =
     `/api/resume/export?format=${format}&template=${template}`,
     `Resume.${format}`,
   );
+
+// --- resume details: what the AI never writes ---
+
+export interface EducationEntry {
+  institution: string;
+  location: string;
+  degree: string;
+  field: string;
+  startDate: string;
+  endDate: string;
+  // GPA would go here (gpa: string)
+  honors: string;
+}
+
+export interface Certification {
+  name: string;
+  issuer: string;
+  date: string;
+  description: string;
+}
+
+// One line of Notable Achievements or of a custom section.
+export interface DetailItem {
+  title: string;
+  date: string;
+  description: string;
+}
+
+// A section with the student's own heading, e.g. "Volunteer Work".
+export interface CustomSection {
+  heading: string;
+  items: DetailItem[];
+}
+
+export interface ResumeDetails {
+  phone: string;
+  location: string;
+  contactEmail: string;
+  linkedinUrl: string;
+  websiteUrl: string;
+  education: EducationEntry[];
+  certifications: Certification[];
+  achievements: DetailItem[];
+  customSections: CustomSection[];
+  updatedAt: string | null;
+}
+
+// Same limits the server checks (ResumeDetailsModel.DETAILS_LIMITS).
+export const DETAILS_LIMITS = {
+  phone: 30,
+  location: 80,
+  email: 120,
+  url: 200,
+  maxEducation: 5,
+  institution: 120,
+  degree: 80,
+  field: 120,
+  date: 40,
+  honors: 300,
+  maxCertifications: 15,
+  certName: 120,
+  issuer: 120,
+  certDescription: 300,
+  maxAchievements: 15,
+  maxCustomSections: 5,
+  heading: 60,
+  maxItems: 15,
+  itemTitle: 150,
+  itemDescription: 300,
+};
+
+export const getDetails = () => apiClient<ResumeDetails>("/api/resume/details");
+
+// baseVersion: updatedAt of the saved details the form started from (null
+// if none yet). If they changed since (another tab or device saved), the
+// server answers 409 with { conflict: true, current } and saves nothing.
+export const saveDetails = (
+  details: Omit<ResumeDetails, "updatedAt">,
+  baseVersion: string | null,
+) =>
+  apiClient<ResumeDetails>("/api/resume/details", {
+    method: "PUT",
+    body: JSON.stringify({ ...details, baseVersion }),
+  });
+
+// The 409 a details save gets when they changed elsewhere, or null.
+export const detailsSavedElsewhere = (e: unknown) => conflictCurrent<ResumeDetails>(e);

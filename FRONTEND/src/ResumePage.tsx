@@ -19,10 +19,10 @@ import CareerGoalsInput from "./components/CareerGoalsInput";
 import BulletBlock from "./components/BulletBlock";
 import RegeneratePrompt from "./components/RegeneratePrompt";
 import ResumeTemplatePicker from "./components/ResumeTemplatePicker";
+import ResumeDetailsForm from "./components/ResumeDetailsForm";
 import { TEMPLATES } from "./career/resumeTemplates";
 import { apiClient } from "./services/apiClient";
-import { getProjects, type StudentProject } from "./services/projectsApi";
-import { getResearch } from "./services/researchApi";
+import type { StudentProject } from "./services/projectsApi";
 import {
   downloadResume,
   generateBlocks,
@@ -37,6 +37,7 @@ import {
   type ResumeDraft,
   type DraftBlock,
   type GeneratedBlock,
+  type ResumeDetails,
   type ResumeHeader,
   type ResumeTemplate,
 } from "./services/resumeApi";
@@ -79,7 +80,17 @@ const KIND_LABEL: Record<BlockKind, string> = {
   course: "Class",
   project: "Project",
   research: "Research",
+  experience: "Work experience",
+  activity: "Activity",
 };
+type EntryKind = Exclude<BlockKind, "course">;
+const ENTRY_KINDS: EntryKind[] = ["project", "research", "experience", "activity"];
+const NO_IDS = () => ({
+  project: new Set<number>(),
+  research: new Set<number>(),
+  experience: new Set<number>(),
+  activity: new Set<number>(),
+});
 const toggleIn = (s: Set<number>, id: number) => {
   const next = new Set(s);
   if (next.has(id)) next.delete(id);
@@ -91,8 +102,6 @@ const without = (s: Set<number>, id: number) => {
   next.delete(id);
   return next;
 };
-const titlesById = (rows: StudentProject[]) =>
-  Object.fromEntries(rows.map((p) => [p.id, p.title])) as Record<number, string>;
 const yearLabel = (y: string | null) => CLASS_YEARS.find((c) => c.id === y)?.label;
 
 // The resume's content as one string, to tell whether anything changed.
@@ -121,6 +130,64 @@ const toDraft = (blocks: UiBlock[]): DraftBlock[] =>
         .map((x) => ({ text: tidy(x.text), edited: x.edited }))
         .filter((x) => x.text),
     }));
+
+const STEPS = ["Your info", "What to include", "Edit bullet points", "Template & download"];
+
+const PICK_TITLE: Record<EntryKind, string> = {
+  project: "Projects",
+  research: "Research",
+  experience: "Work experience",
+  activity: "Activities & leadership",
+};
+
+// The four steps across the top; any step can be opened from here.
+const StepNav: React.FC<{ step: number; onStep: (n: number) => void; canDownload: boolean }> = ({
+  step,
+  onStep,
+  canDownload,
+}) => (
+  <nav className="rp-steps" aria-label="Resume builder steps">
+    <ol>
+      {STEPS.map((label, i) => (
+        <li key={label}>
+          <button
+            type="button"
+            className={`rp-step${i === step ? " current" : ""}${i < step ? " done" : ""}`}
+            aria-current={i === step ? "step" : undefined}
+            disabled={i === 3 && !canDownload}
+            onClick={() => onStep(i)}
+          >
+            <span className="rp-step-num" aria-hidden="true">
+              {i < step ? <i className="bi bi-check-lg" /> : i + 1}
+            </span>
+            <span className="rp-step-label">{label}</span>
+          </button>
+        </li>
+      ))}
+    </ol>
+  </nav>
+);
+
+const StepFooter: React.FC<{ onBack?: () => void; onNext?: () => void; nextLabel?: string }> = ({
+  onBack,
+  onNext,
+  nextLabel,
+}) => (
+  <div className="rp-step-footer">
+    {onBack ? (
+      <button type="button" className="btn-export" onClick={onBack}>
+        <i className="bi bi-arrow-left" aria-hidden="true" /> Back
+      </button>
+    ) : (
+      <span />
+    )}
+    {onNext && nextLabel && (
+      <button type="button" className="btn-generate" onClick={onNext}>
+        {nextLabel} <i className="bi bi-arrow-right" aria-hidden="true" />
+      </button>
+    )}
+  </div>
+);
 
 // Shows its children only after a second, so quick replies don't flash a
 // spinner (REQ-PERF-1: loading indicator after 1 s).
@@ -164,10 +231,21 @@ const ResumePage: React.FC = () => {
   const [classesLoading, setClassesLoading] = useState(false);
   const [classQuery, setClassQuery] = useState("");
   const [picked, setPicked] = useState<Record<string, string>>({}); // course code -> offering id
-  const [projectIds, setProjectIds] = useState<Set<number>>(new Set());
-  const [projectTitles, setProjectTitles] = useState<Record<number, string>>({});
-  const [researchIds, setResearchIds] = useState<Set<number>>(new Set());
-  const [researchTitles, setResearchTitles] = useState<Record<number, string>>({});
+  // picked projects, research, jobs and activities, by kind
+  const [entryIds, setEntryIds] = useState<Record<EntryKind, Set<number>>>(NO_IDS);
+  // the student's saved entries, by block key ("experience:4"), for
+  // headings and the preview's dates and employers
+  const [savedEntries, setSavedEntries] = useState<Record<string, StudentProject>>({});
+  const [details, setDetails] = useState<ResumeDetails | null>(null);
+  // which step of the builder is showing; a returning student with a saved
+  // resume starts on Edit
+  const [step, setStep] = useState(0);
+  const stepChosen = useRef(false);
+  const goTo = (n: number) => {
+    stepChosen.current = true;
+    setStep(n);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
   const [goals, setGoals] = useState<string[]>([""]);
 
   // the resume
@@ -231,15 +309,22 @@ const ResumePage: React.FC = () => {
         setReviewedAt(draft.reviewedAt ?? null);
         setRestored(!!restore);
         setDraftLoaded(true);
+        if (!stepChosen.current && (restore ?? draft.blocks).length > 0) setStep(2);
       })
       .catch((e) => setSaveError(`Couldn't load your saved resume. ${errorText(e)}`));
+  }, []);
 
-    getProjects()
-      .then((ps) => setProjectTitles(titlesById(ps)))
-      .catch(() => {});
-    getResearch()
-      .then((rs) => setResearchTitles(titlesById(rs)))
-      .catch(() => {});
+  const updateIds = (kind: EntryKind, fn: (s: Set<number>) => Set<number>) =>
+    setEntryIds((all) => ({ ...all, [kind]: fn(all[kind]) }));
+  // a kind's saved entries loaded or changed
+  const entriesLoaded = useCallback((kind: EntryKind, rows: StudentProject[]) => {
+    setSavedEntries((all) => {
+      const next = Object.fromEntries(
+        Object.entries(all).filter(([k]) => !k.startsWith(`${kind}:`)),
+      );
+      for (const r of rows) next[keyOf(kind, r.id)] = r;
+      return next;
+    });
   }, []);
 
   // --- the classes in the student's major, completed ones picked ---
@@ -291,9 +376,10 @@ const ResumePage: React.FC = () => {
   const newCourseIds = classes
     .map((c) => (picked[c.courseCode] ? Number(picked[c.courseCode]) : null))
     .filter((id): id is number => id != null && !inResume.has(keyOf("course", id)));
-  const newProjectIds = [...projectIds].filter((id) => !inResume.has(keyOf("project", id)));
-  const newResearchIds = [...researchIds].filter((id) => !inResume.has(keyOf("research", id)));
-  const newCount = newCourseIds.length + newProjectIds.length + newResearchIds.length;
+  const newIds = (kind: EntryKind) =>
+    [...entryIds[kind]].filter((id) => !inResume.has(keyOf(kind, id)));
+  const newCount =
+    newCourseIds.length + ENTRY_KINDS.reduce((n, k) => n + newIds(k).length, 0);
   const anyLoading = blocks.some((b) => b.status === "loading");
 
   const careerGoals = () => goals.map((g) => g.trim()).filter(Boolean);
@@ -311,32 +397,32 @@ const ResumePage: React.FC = () => {
   const headingFor = (kind: BlockKind, id: number) =>
     kind === "course"
       ? courseHeading(id)
-      : kind === "project"
-        ? (projectTitles[id] ?? "Project")
-        : (researchTitles[id] ?? "Research");
+      : (savedEntries[keyOf(kind, id)]?.title ?? KIND_LABEL[kind]);
 
   // --- generate new sections (REQ-RES-2) ---
   const generateNew = async () => {
     if (newCount === 0) return;
+    goTo(2);
     const pending: UiBlock[] = [
-      ...newCourseIds.map((id) => ({ kind: "course" as const, id })),
-      ...newProjectIds.map((id) => ({ kind: "project" as const, id })),
-      ...newResearchIds.map((id) => ({ kind: "research" as const, id })),
+      ...newCourseIds.map((id) => ({ kind: "course" as BlockKind, id })),
+      ...ENTRY_KINDS.flatMap((kind) => newIds(kind).map((id) => ({ kind: kind as BlockKind, id }))),
     ].map(({ kind, id }) => ({
       key: keyOf(kind, id),
       kind,
       refId: id,
       heading: headingFor(kind, id),
       bullets: [],
-      status: "loading",
+      status: "loading" as const,
     }));
     setBlocks((bs) => [...bs, ...pending]);
 
     try {
       const { blocks: made } = await generateBlocks({
         courseIds: newCourseIds,
-        projectIds: newProjectIds,
-        researchIds: newResearchIds,
+        projectIds: newIds("project"),
+        researchIds: newIds("research"),
+        experienceIds: newIds("experience"),
+        activityIds: newIds("activity"),
         careerGoals: careerGoals(),
       });
       const byKey = new Map(made.map((g) => [g.key, g]));
@@ -374,6 +460,8 @@ const ResumePage: React.FC = () => {
         courseIds: target.kind === "course" ? [target.refId] : [],
         projectIds: target.kind === "project" ? [target.refId] : [],
         researchIds: target.kind === "research" ? [target.refId] : [],
+        experienceIds: target.kind === "experience" ? [target.refId] : [],
+        activityIds: target.kind === "activity" ? [target.refId] : [],
         careerGoals: careerGoals(),
         ...(instructions ? { instructions } : {}),
       });
@@ -630,7 +718,7 @@ const ResumePage: React.FC = () => {
               {who && <span className="rp-who"> · {who}</span>}
             </p>
           </div>
-          <div className="rp-save">
+          <div className="rp-save" hidden={step !== 2}>
             <span className={`rp-save-status${saveError && dirty ? " failed" : ""}`} role="status">
               {conflict ? (
                 "Changed in another tab"
@@ -709,15 +797,32 @@ const ResumePage: React.FC = () => {
           </p>
         )}
 
-        <div className="rp-layout">
-          {/* ---------------- what to include ---------------- */}
-          <section className="rp-panel" aria-labelledby="rp-include-title">
-            <h2 id="rp-include-title" className="card-title">
-              What to include
-            </h2>
+        <StepNav step={step} onStep={goTo} canDownload={savedBullets > 0 || blocks.length > 0} />
 
-            <div className="card-row">
-              <span className="field-label">Classes</span>
+        {/* ---------------- step 1: your info ---------------- */}
+        <div hidden={step !== 0}>
+          <ResumeDetailsForm header={header} onChange={setDetails} />
+          <StepFooter onNext={() => goTo(1)} nextLabel="Next: add your experience" />
+        </div>
+
+        {/* ---------------- step 2: what to include ---------------- */}
+        <div hidden={step !== 1}>
+          <section className="rp-panel rp-step-panel" aria-labelledby="rp-include-title">
+            <h2 id="rp-include-title" className="card-title">
+              What should your resume talk about?
+            </h2>
+            <p className="ri-hint">
+              Open a section to add or pick items. The AI writes bullet points for each one you pick.
+            </p>
+
+            <details className="rp-pick">
+              <summary>
+                <span className="rp-pick-title">Classes</span>
+                <span className="rp-pick-count">
+                  {newCourseIds.length > 0 ? `${newCourseIds.length} picked` : ""}
+                </span>
+              </summary>
+              <div className="card-row">
               {!profile?.majorId ? (
                 <p className="ri-hint">
                   <Link to="/skill-assessment">Add your major</Link> to see your classes here.
@@ -791,35 +896,36 @@ const ResumePage: React.FC = () => {
                   )}
                 </>
               )}
-            </div>
+              </div>
+            </details>
 
-            <ResumeEntries
-              kind="project"
-              selectedIds={projectIds}
-              onToggle={(id) => setProjectIds((s) => toggleIn(s, id))}
-              onAdded={(id) => {
-                setProjectIds((s) => new Set(s).add(id));
-                getProjects()
-                  .then((ps) => setProjectTitles(titlesById(ps)))
-                  .catch(() => {});
-              }}
-              onDeleted={(id) => setProjectIds((s) => without(s, id))}
-            />
+            {ENTRY_KINDS.map((kind) => (
+              <details className="rp-pick" key={kind}>
+                <summary>
+                  <span className="rp-pick-title">{PICK_TITLE[kind]}</span>
+                  <span className="rp-pick-count">
+                    {newIds(kind).length > 0 ? `${newIds(kind).length} picked` : ""}
+                  </span>
+                </summary>
+                <ResumeEntries
+                  kind={kind}
+                  hideHeading
+                  selectedIds={entryIds[kind]}
+                  onToggle={(id) => updateIds(kind, (s) => toggleIn(s, id))}
+                  onAdded={(id) => updateIds(kind, (s) => new Set(s).add(id))}
+                  onDeleted={(id) => updateIds(kind, (s) => without(s, id))}
+                  onLoaded={(rows) => entriesLoaded(kind, rows)}
+                />
+              </details>
+            ))}
 
-            <ResumeEntries
-              kind="research"
-              selectedIds={researchIds}
-              onToggle={(id) => setResearchIds((s) => toggleIn(s, id))}
-              onAdded={(id) => {
-                setResearchIds((s) => new Set(s).add(id));
-                getResearch()
-                  .then((rs) => setResearchTitles(titlesById(rs)))
-                  .catch(() => {});
-              }}
-              onDeleted={(id) => setResearchIds((s) => without(s, id))}
-            />
-
-            <CareerGoalsInput goals={goals} onChange={setGoals} />
+            <details className="rp-pick">
+              <summary>
+                <span className="rp-pick-title">Career goal</span>
+                <span className="rp-pick-count">{careerGoals().length > 0 ? careerGoals()[0] : "Optional"}</span>
+              </summary>
+              <CareerGoalsInput goals={goals} onChange={setGoals} />
+            </details>
 
             <button
               type="button"
@@ -829,18 +935,25 @@ const ResumePage: React.FC = () => {
             >
               <i className="bi bi-stars" aria-hidden="true" />{" "}
               {newCount === 0
-                ? "Pick a class, project or research to add"
+                ? "Pick something to add"
                 : `Write bullet points for ${newCount} ${newCount === 1 ? "item" : "items"}`}
             </button>
             <p className="ri-hint rp-privacy">
               <i className="bi bi-shield-lock" aria-hidden="true" /> Only your classes' skills,
-              your projects, your research and your goals are sent to the AI. Grades and personal details never
-              are.
+              what you wrote about your projects, research, jobs and activities, and your goals are sent
+              to the AI. Grades and personal details never are.
             </p>
           </section>
+          <StepFooter
+            onBack={() => goTo(0)}
+            onNext={() => goTo(2)}
+            nextLabel={blocks.length > 0 ? "Next: edit your bullet points" : undefined}
+          />
+        </div>
 
-          {/* ---------------- the resume ---------------- */}
-          <section className="rp-panel rp-resume" aria-labelledby="rp-resume-title">
+        {/* ---------------- step 3: edit bullet points ---------------- */}
+        <div hidden={step !== 2}>
+          <section className="rp-panel rp-step-panel rp-resume" aria-labelledby="rp-resume-title">
             <div className="rp-resume-head">
               <h2 id="rp-resume-title" className="card-title">
                 Your resume
@@ -857,9 +970,12 @@ const ResumePage: React.FC = () => {
 
             {blocks.length === 0 && (
               <p className="placeholder-text rp-empty">
-                Pick classes, projects or research on the left and click{" "}
-                <strong>Write bullet points</strong>. Each class, project and research gets its own
-                section that you can edit or regenerate.
+                Nothing here yet.{" "}
+                <button type="button" className="rp-inline-link" onClick={() => goTo(1)}>
+                  Pick what to include
+                </button>{" "}
+                and click <strong>Write bullet points</strong>. Each class, project, job or activity
+                gets its own section that you can edit or regenerate.
               </p>
             )}
 
@@ -959,8 +1075,15 @@ const ResumePage: React.FC = () => {
               </article>
             ))}
           </section>
+          <StepFooter
+            onBack={() => goTo(1)}
+            onNext={() => goTo(3)}
+            nextLabel={draft.some((b) => b.bullets.length > 0) ? "Next: pick a template and download" : undefined}
+          />
         </div>
 
+        {/* ---------------- step 4: template and download ---------------- */}
+        <div hidden={step !== 3}>
         {/* REQ-RES-3: once there are bullet points, place them in a template */}
         {draft.some((b) => b.bullets.length > 0) && (
           <ResumeTemplatePicker
@@ -968,6 +1091,8 @@ const ResumePage: React.FC = () => {
             onChange={pickTemplate}
             header={header}
             blocks={draft}
+            details={details}
+            entries={savedEntries}
           />
         )}
 
@@ -1022,6 +1147,15 @@ const ResumePage: React.FC = () => {
             </div>
           </section>
         )}
+        {!draft.some((b) => b.bullets.length > 0) && savedBullets === 0 && (
+          <section className="rp-panel rp-step-panel">
+            <p className="placeholder-text rp-empty">
+              Write some bullet points first, then come back here to pick a template and download.
+            </p>
+          </section>
+        )}
+        <StepFooter onBack={() => goTo(2)} />
+        </div>
       </main>
 
       {promptFor &&

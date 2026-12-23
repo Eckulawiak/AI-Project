@@ -3,10 +3,15 @@
 // matches the saved content, never unsaved edits on screen. Export needs a
 // review first (REQ-SAFE-3), see ResumeDraftModel.setReviewed.
 //
-// Content (the same in both formats and both templates): name, email and
-// school at the top, then Education, then one section per kind of block
-// (Relevant Coursework, Projects, Research) in the order the student
-// arranged them. The student picks one of two templates (REQ-RES-3):
+// Content (the same in both formats and both templates): name and contact
+// line at the top (email, phone, location, LinkedIn, website),
+// then Education, then one section per kind of block (Relevant
+// Coursework, Projects, Research, Experience, Activities & Leadership) in
+// the order the student arranged them, then Certifications, Notable
+// Achievements and the student's own custom sections. Contact details,
+// education, certifications, achievements and custom sections come from the
+// student's resume details (ResumeDetailsModel); entry dates, employer and
+// location from the saved project, research, job or activity. The student picks one of two templates (REQ-RES-3):
 //   classic - centered name, uppercase section titles over a navy rule
 //   modern  - left-aligned name over a gold accent line, section titles
 //             marked with a gold bar
@@ -14,6 +19,7 @@
 import React from "react";
 import {
   Document as PdfDocument,
+  Link,
   Page,
   StyleSheet,
   Text,
@@ -24,13 +30,23 @@ import {
   AlignmentType,
   BorderStyle,
   Document as WordDocument,
+  ExternalHyperlink,
   LevelFormat,
   Packer,
   Paragraph,
+  TabStopType,
   TextRun,
 } from "docx";
 import { supabase } from "../Database/supabaseClient.js";
 import { bulletCount, getDraft, type DraftBlock, type ResumeDraft } from "./ResumeDraftModel.js";
+import {
+  EMPTY_DETAILS,
+  getDetailsForExport,
+  isMissingSchema,
+  type DetailItem,
+  type ResumeDetails,
+} from "./ResumeDetailsModel.js";
+import { entryStore, type EntryTable, type ResumeEntry as SavedEntry } from "./ResumeEntriesModel.js";
 
 export type ExportFormat = "pdf" | "docx";
 
@@ -49,18 +65,39 @@ export type ResumeHeader = {
   school: string | null;
 };
 
-export type ResumeEntry = { heading: string; bullets: string[] };
-export type ResumeSection = { title: string; entries: ResumeEntry[] };
+// A labeled line: "Honors: Dean's List", "CPR and First Aid: (Red Cross)"
+export type LabeledLine = { label: string; text: string };
+
+// One entry: a bold heading with an optional right-aligned note (dates or
+// location), an optional gray line under it (employer, role, degree) with
+// its own right-aligned note, labeled lines, then bullet points.
+export type ResumeEntry = {
+  heading: string;
+  headingRight?: string;
+  detail?: string;
+  detailRight?: string;
+  lines?: LabeledLine[];
+  bullets: string[];
+};
+export type ResumeSection = { title: string; entries: ResumeEntry[]; lines?: LabeledLine[] };
+export type ContactPart = { text: string; href?: string };
 export type ResumeContent = {
   header: ResumeHeader;
-  education: { institution: string; detail: string | null };
+  contact: ContactPart[];
+  education: ResumeEntry[];
   sections: ResumeSection[];
 };
+
+// Organization, location and dates of a saved project, research, job or
+// activity, by block key ("experience:4").
+export type EntryMeta = Pick<SavedEntry, "organization" | "location" | "startDate" | "endDate">;
 
 const SECTION_TITLE: Record<DraftBlock["kind"], string> = {
   course: "Relevant Coursework",
   project: "Projects",
   research: "Research",
+  experience: "Experience",
+  activity: "Activities & Leadership",
 };
 
 const UNIVERSITY = "Quinnipiac University";
@@ -76,10 +113,60 @@ export function exportBlocker(draft: ResumeDraft): string | null {
   return null;
 }
 
+export const dateRange = (start?: string | null, end?: string | null) =>
+  start && end ? `${start} – ${end}` : start || end || "";
+
+// "https://www.linkedin.com/in/jordan/" -> "linkedin.com/in/jordan"
+export const displayUrl = (url: string) =>
+  url.replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/+$/, "");
+
+export function contactParts(header: ResumeHeader, details: ResumeDetails): ContactPart[] {
+  const email = details.contactEmail || header.email;
+  const parts: ContactPart[] = [];
+  if (email) parts.push({ text: email, href: `mailto:${email}` });
+  if (details.phone) parts.push({ text: details.phone });
+  if (details.location) parts.push({ text: details.location });
+  for (const url of [details.linkedinUrl, details.websiteUrl])
+    if (url) parts.push({ text: displayUrl(url), href: url });
+  // nothing but the school email: keep the school name beside it, as before
+  if (parts.length <= 1) parts.push({ text: UNIVERSITY });
+  return parts;
+}
+
+function educationEntries(header: ResumeHeader, details: ResumeDetails): ResumeEntry[] {
+  if (details.education.length === 0) {
+    const detail = [header.major, header.school].filter(Boolean).join(", ");
+    return [{ heading: UNIVERSITY, ...(detail ? { detail } : {}), bullets: [] }];
+  }
+  return details.education.map((e) => {
+    const degree = [e.degree, e.field].filter(Boolean).join(", ");
+    // GPA would go here, after the degree: "Bachelor of Science, Software Engineering. GPA: 3.45"
+    const detail = degree;
+    const lines: LabeledLine[] = [];
+    if (e.honors) lines.push({ label: "Honors", text: e.honors });
+    const when = dateRange(e.startDate, e.endDate);
+    return {
+      heading: e.institution,
+      ...(e.location ? { headingRight: e.location } : {}),
+      ...(detail ? { detail } : {}),
+      ...(when ? { detailRight: when } : {}),
+      ...(lines.length ? { lines } : {}),
+      bullets: [],
+    };
+  });
+}
+
 // Group the student's blocks into resume sections. A section appears where
 // the student's first block of that kind is; blocks keep their order inside
-// it. Sections with no bullet points are left out.
-export function buildResumeContent(header: ResumeHeader, blocks: DraftBlock[]): ResumeContent {
+// it. Sections with no bullet points are left out. Certifications, notable
+// achievements and custom sections from the resume details come last. (Grouped skills, a separate feature, would go
+// after them.)
+export function buildResumeContent(
+  header: ResumeHeader,
+  blocks: DraftBlock[],
+  details: ResumeDetails = EMPTY_DETAILS,
+  meta: Map<string, EntryMeta> = new Map(),
+): ResumeContent {
   const sections: ResumeSection[] = [];
   const byKind = new Map<DraftBlock["kind"], ResumeSection>();
   for (const b of blocks) {
@@ -91,10 +178,74 @@ export function buildResumeContent(header: ResumeHeader, blocks: DraftBlock[]): 
       byKind.set(b.kind, section);
       sections.push(section);
     }
-    section.entries.push({ heading: b.heading.trim(), bullets });
+    const m = meta.get(b.key);
+    const when = dateRange(m?.startDate, m?.endDate);
+    section.entries.push({
+      heading: b.heading.trim(),
+      ...(when ? { headingRight: when } : {}),
+      ...(m?.organization ? { detail: m.organization } : {}),
+      ...(m?.location ? { detailRight: m.location } : {}),
+      bullets,
+    });
   }
-  const detail = [header.major, header.school].filter(Boolean).join(", ") || null;
-  return { header, education: { institution: UNIVERSITY, detail }, sections };
+
+  if (details.certifications.length > 0)
+    sections.push({
+      title: "Certifications",
+      entries: [],
+      lines: details.certifications.map((c) => {
+        const source = [c.issuer, c.date].filter(Boolean).join(", ");
+        const text = [source && `(${source})`, c.description].filter(Boolean).join(" ");
+        return { label: c.name, text };
+      }),
+    });
+
+  const itemLine = (x: DetailItem): LabeledLine => ({
+    label: x.title,
+    text: [x.date && `(${x.date})`, x.description].filter(Boolean).join(" "),
+  });
+  if (details.achievements?.length)
+    sections.push({ title: "Notable Achievements", entries: [], lines: details.achievements.map(itemLine) });
+  for (const c of details.customSections ?? [])
+    if (c.items.length) sections.push({ title: c.heading, entries: [], lines: c.items.map(itemLine) });
+
+  return {
+    header,
+    contact: contactParts(header, details),
+    education: educationEntries(header, details),
+    sections,
+  };
+}
+
+const ENTRY_TABLES: Partial<Record<DraftBlock["kind"], EntryTable>> = {
+  project: "student_projects",
+  research: "student_research",
+  experience: "student_experience",
+  activity: "student_activities",
+};
+
+// Organization, location and dates of the saved entries the resume uses.
+// Deleted entries just have none, and so does every entry while the
+// migration hasn't been run. Any other database failure fails the export.
+export async function loadEntryMeta(
+  studentId: number,
+  blocks: DraftBlock[],
+): Promise<Map<string, EntryMeta>> {
+  const meta = new Map<string, EntryMeta>();
+  await Promise.all(
+    Object.entries(ENTRY_TABLES).map(async ([kind, table]) => {
+      const ids = blocks.filter((b) => b.kind === kind).map((b) => b.refId);
+      if (ids.length === 0) return;
+      try {
+        for (const e of await entryStore(table!).getByIds(studentId, ids))
+          meta.set(`${kind}:${e.id}`, e);
+      } catch (e) {
+        if (!isMissingSchema((e as { code?: string }).code)) throw e;
+        console.warn(`Resume export: ${table} isn't migrated yet; no dates or employers.`);
+      }
+    }),
+  );
+  return meta;
 }
 
 export async function getResumeHeader(studentId: number): Promise<ResumeHeader> {
@@ -159,6 +310,12 @@ const pdfStyles = StyleSheet.create({
   entry: { marginBottom: 7 },
   entryHeading: { fontFamily: "Helvetica-Bold" },
   entryDetail: { color: GRAY },
+  row: { flexDirection: "row", justifyContent: "space-between" },
+  rowMain: { flex: 1, paddingRight: 8 },
+  right: { color: GRAY },
+  line: { marginTop: 1 },
+  label: { fontFamily: "Helvetica-Bold" },
+  link: { color: GRAY, textDecoration: "none" },
   bulletRow: { flexDirection: "row", marginTop: 2, paddingLeft: 8 },
   bulletDot: { width: 10 },
   bulletText: { flex: 1 },
@@ -194,8 +351,18 @@ export async function renderResumePdf(
 ): Promise<Buffer> {
   const h = React.createElement;
   const modern = template === "modern";
-  const contact = [content.header.email, UNIVERSITY].filter(Boolean).join("  |  ");
   const headingStyle = modern ? modernPdf.entryHeading : pdfStyles.entryHeading;
+  const contactStyle = modern ? modernPdf.contact : pdfStyles.contact;
+  const contact = h(
+    Text,
+    { style: contactStyle, key: "contact" },
+    ...content.contact.flatMap((c, i) => [
+      i > 0 ? "  |  " : "",
+      c.href
+        ? h(Link, { src: c.href, style: pdfStyles.link, key: i }, c.text)
+        : c.text,
+    ]),
+  );
   const section = (title: string, children: React.ReactNode[]) =>
     h(
       View,
@@ -203,16 +370,48 @@ export async function renderResumePdf(
       h(Text, { style: modern ? modernPdf.sectionTitle : pdfStyles.sectionTitle }, title),
       ...children,
     );
+  // text on the left, an optional note (dates, location) on the right
+  const row = (left: React.ReactNode, right: string | undefined, key: string) =>
+    right
+      ? h(
+          View,
+          { style: pdfStyles.row, key },
+          h(View, { style: pdfStyles.rowMain }, left),
+          h(Text, { style: pdfStyles.right }, right),
+        )
+      : h(View, { key }, left);
+  const labeled = (l: { label: string; text: string }, key: string | number) =>
+    h(
+      Text,
+      { style: pdfStyles.line, key },
+      h(Text, { style: pdfStyles.label }, l.text ? `${l.label}: ` : l.label),
+      l.text,
+    );
+  const entry = (e: ResumeEntry, key: string) =>
+    h(
+      View,
+      { style: pdfStyles.entry, key, wrap: false },
+      row(h(Text, { style: headingStyle }, e.heading), e.headingRight, "h"),
+      e.detail || e.detailRight
+        ? row(h(Text, { style: pdfStyles.entryDetail }, e.detail ?? ""), e.detailRight, "d")
+        : null,
+      ...(e.lines ?? []).map((l, j) => labeled(l, `l${j}`)),
+      ...e.bullets.map((b, j) =>
+        h(
+          View,
+          { style: pdfStyles.bulletRow, key: j },
+          h(Text, { style: pdfStyles.bulletDot }, modern ? "–" : "•"),
+          h(Text, { style: pdfStyles.bulletText }, b),
+        ),
+      ),
+    );
   const header = modern
     ? [
         h(Text, { style: modernPdf.name, key: "name" }, content.header.name),
-        h(Text, { style: modernPdf.contact, key: "contact" }, contact),
+        contact,
         h(View, { style: modernPdf.rule, key: "rule" }),
       ]
-    : [
-        h(Text, { style: pdfStyles.name, key: "name" }, content.header.name),
-        h(Text, { style: pdfStyles.contact, key: "contact" }, contact),
-      ];
+    : [h(Text, { style: pdfStyles.name, key: "name" }, content.header.name), contact];
 
   const doc = h(
     PdfDocument,
@@ -221,35 +420,15 @@ export async function renderResumePdf(
       Page,
       { size: "LETTER", style: pdfStyles.page },
       ...header,
-      section("Education", [
-        h(
-          View,
-          { style: pdfStyles.entry, key: "edu" },
-          h(Text, { style: headingStyle }, content.education.institution),
-          content.education.detail
-            ? h(Text, { style: pdfStyles.entryDetail }, content.education.detail)
-            : null,
-        ),
-      ]),
+      section(
+        "Education",
+        content.education.map((e, i) => entry(e, `edu-${i}`)),
+      ),
       ...content.sections.map((s) =>
-        section(
-          s.title,
-          s.entries.map((e, i) =>
-            h(
-              View,
-              { style: pdfStyles.entry, key: `${s.title}-${i}`, wrap: false },
-              h(Text, { style: headingStyle }, e.heading),
-              ...e.bullets.map((b, j) =>
-                h(
-                  View,
-                  { style: pdfStyles.bulletRow, key: j },
-                  h(Text, { style: pdfStyles.bulletDot }, modern ? "–" : "•"),
-                  h(Text, { style: pdfStyles.bulletText }, b),
-                ),
-              ),
-            ),
-          ),
-        ),
+        section(s.title, [
+          ...s.entries.map((e, i) => entry(e, `${s.title}-${i}`)),
+          ...(s.lines ?? []).map((l, i) => labeled(l, `${s.title}-l${i}`)),
+        ]),
       ),
     ),
   );
@@ -264,12 +443,15 @@ const WORD_GRAY = "4B5563";
 
 const WORD_GOLD = "FFB718";
 
+// Right edge of the text on a US Letter page with 0.75" margins, for the
+// right-aligned dates and locations.
+const WORD_RIGHT_TAB = 12240 - 2 * 1080;
+
 export async function renderResumeDocx(
   content: ResumeContent,
   template: ResumeTemplate = "classic",
 ): Promise<Buffer> {
   const modern = template === "modern";
-  const contact = [content.header.email, UNIVERSITY].filter(Boolean).join("  |  ");
 
   const sectionTitle = (title: string) =>
     modern
@@ -286,11 +468,36 @@ export async function renderResumeDocx(
           ],
         });
 
-  const entryHeading = (text: string) =>
+  // text on the left, an optional note (dates, location) at the right margin
+  const rightNote = (right?: string) =>
+    right ? [new TextRun({ text: `\t${right}`, color: WORD_GRAY })] : [];
+  const tabStops = [{ type: TabStopType.RIGHT, position: WORD_RIGHT_TAB }];
+
+  const entryHeading = (text: string, right?: string) =>
     new Paragraph({
       spacing: { before: 80, after: 20 },
       keepNext: true,
-      children: [new TextRun({ text, bold: true, ...(modern ? { color: WORD_NAVY } : {}) })],
+      tabStops,
+      children: [
+        new TextRun({ text, bold: true, ...(modern ? { color: WORD_NAVY } : {}) }),
+        ...rightNote(right),
+      ],
+    });
+
+  const detailLine = (text: string, right?: string) =>
+    new Paragraph({
+      keepNext: true,
+      tabStops,
+      children: [new TextRun({ text, color: WORD_GRAY }), ...rightNote(right)],
+    });
+
+  const labeled = (l: LabeledLine) =>
+    new Paragraph({
+      spacing: { after: 20 },
+      children: [
+        new TextRun({ text: l.text ? `${l.label}: ` : l.label, bold: true }),
+        new TextRun(l.text),
+      ],
     });
 
   const bullet = (text: string, last: boolean) =>
@@ -300,6 +507,19 @@ export async function renderResumeDocx(
       children: [new TextRun(text)],
     });
 
+  const entry = (e: ResumeEntry): Paragraph[] => [
+    entryHeading(e.heading, e.headingRight),
+    ...(e.detail || e.detailRight ? [detailLine(e.detail ?? "", e.detailRight)] : []),
+    ...(e.lines ?? []).map(labeled),
+    ...e.bullets.map((b, i) => bullet(b, i === e.bullets.length - 1)),
+  ];
+
+  const contactRuns = content.contact.flatMap((c, i) => {
+    const sep = i > 0 ? [new TextRun({ text: "  |  ", size: 20, color: WORD_GRAY })] : [];
+    const run = new TextRun({ text: c.text, size: 20, color: WORD_GRAY });
+    return [...sep, c.href ? new ExternalHyperlink({ link: c.href, children: [run] }) : run];
+  });
+
   const header = modern
     ? [
         new Paragraph({
@@ -308,7 +528,7 @@ export async function renderResumeDocx(
         new Paragraph({
           spacing: { after: 120 },
           border: { bottom: { style: BorderStyle.SINGLE, size: 18, color: WORD_GOLD, space: 6 } },
-          children: [new TextRun({ text: contact, size: 20, color: WORD_GRAY })],
+          children: contactRuns,
         }),
       ]
     : [
@@ -319,25 +539,19 @@ export async function renderResumeDocx(
         new Paragraph({
           alignment: AlignmentType.CENTER,
           spacing: { after: 60 },
-          children: [new TextRun({ text: contact, size: 20, color: WORD_GRAY })],
+          children: contactRuns,
         }),
       ];
 
   const children: Paragraph[] = [
     ...header,
     sectionTitle("Education"),
-    entryHeading(content.education.institution),
+    ...content.education.flatMap(entry),
   ];
-  if (content.education.detail)
-    children.push(
-      new Paragraph({ children: [new TextRun({ text: content.education.detail, color: WORD_GRAY })] }),
-    );
   for (const s of content.sections) {
     children.push(sectionTitle(s.title));
-    for (const e of s.entries) {
-      children.push(entryHeading(e.heading));
-      e.bullets.forEach((b, i) => children.push(bullet(b, i === e.bullets.length - 1)));
-    }
+    for (const e of s.entries) children.push(...entry(e));
+    for (const l of s.lines ?? []) children.push(labeled(l));
   }
 
   const doc = new WordDocument({
@@ -386,8 +600,12 @@ export async function exportResume(
   const draft = await getDraft(studentId);
   const blocked = exportBlocker(draft);
   if (blocked) return { blocked };
-  const header = await getResumeHeader(studentId);
-  const content = buildResumeContent(header, draft.blocks);
+  const [header, details, meta] = await Promise.all([
+    getResumeHeader(studentId),
+    getDetailsForExport(studentId),
+    loadEntryMeta(studentId, draft.blocks),
+  ]);
+  const content = buildResumeContent(header, draft.blocks, details, meta);
   const file =
     format === "pdf"
       ? await renderResumePdf(content, template)

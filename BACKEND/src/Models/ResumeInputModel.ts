@@ -1,11 +1,13 @@
 // What a student picked for resume generation (REQ-RES-1): courses,
-// saved projects, saved research and career goals. The browser sends only ids and goal
+// saved projects, research, work experience and activities, and career
+// goals. The browser sends only ids and goal
 // text; the course skills and project details are looked up here, so the
 // AI prompt is built from data the server controls.
 import { supabase } from "../Database/supabaseClient.js";
 import { getMappingsForCourseIds } from "./CourseSkillMappingModel.js";
 import { getProjectsByIds } from "./StudentProjectsModel.js";
 import { getResearchByIds } from "./StudentResearchModel.js";
+import { activityStore, experienceStore } from "./StudentExperienceModel.js";
 import type { ResumeEntry } from "./ResumeEntriesModel.js";
 import { redactSensitive } from "../Utils/aiSafety.js";
 
@@ -15,6 +17,8 @@ export const RESUME_LIMITS = {
   maxCourses: 30,
   maxProjects: 10,
   maxResearch: 10,
+  maxExperience: 10,
+  maxActivities: 10,
   maxGoals: 3,
   goal: 150, // same limit as the career goal on the assessment profile
   instructions: 200, // the student's own wording request on a regenerate
@@ -25,6 +29,8 @@ export type ResumeRequest = {
   courseIds: number[];
   projectIds: number[];
   researchIds: number[];
+  experienceIds: number[];
+  activityIds: number[];
   careerGoals: string[];
   // how the student wants it written, e.g. "shorter, focus on teamwork";
   // only sent when regenerating one section or bullet
@@ -37,11 +43,16 @@ export type ResumeRequest = {
 export type ResumeSection =
   | { kind: "course"; label: string; courseId: number; courseCode: string; courseName: string }
   | { kind: "project"; label: string; projectId: number; title: string }
-  | { kind: "research"; label: string; researchId: number; title: string };
+  | { kind: "research"; label: string; researchId: number; title: string }
+  | { kind: "experience"; label: string; experienceId: number; title: string }
+  | { kind: "activity"; label: string; activityId: number; title: string };
 
 type CourseBlock = { label: string; skills: string[] };
 export type EntryBlock = {
   label: string;
+  // employer for a job, the student's role for an activity, otherwise the
+  // organization the project or research was for
+  organization?: string | null;
   description: string | null;
   results?: string | null;
   skills: string[];
@@ -51,6 +62,8 @@ export type ResumeInput = {
   courses: CourseBlock[];
   projects: EntryBlock[];
   research?: EntryBlock[];
+  experience?: EntryBlock[];
+  activities?: EntryBlock[];
   careerGoals: string[];
   sections: ResumeSection[];
 };
@@ -77,6 +90,10 @@ export function parseResumeRequest(
   if ("error" in projects) return { error: projects.error! };
   const research = idList(b.researchIds, RESUME_LIMITS.maxResearch, "Research");
   if ("error" in research) return { error: research.error! };
+  const experience = idList(b.experienceIds, RESUME_LIMITS.maxExperience, "Jobs");
+  if ("error" in experience) return { error: experience.error! };
+  const activities = idList(b.activityIds, RESUME_LIMITS.maxActivities, "Activities");
+  if ("error" in activities) return { error: activities.error! };
 
   const rawGoals = b.careerGoals ?? [];
   if (!Array.isArray(rawGoals) || rawGoals.some((g) => typeof g !== "string"))
@@ -89,8 +106,14 @@ export function parseResumeRequest(
   if (careerGoals.some((g) => g.length > RESUME_LIMITS.goal))
     return { error: `Keep each career goal under ${RESUME_LIMITS.goal} characters.` };
 
-  if (courses.ids!.length === 0 && projects.ids!.length === 0 && research.ids!.length === 0)
-    return { error: "Select at least one class, project or research." };
+  if (
+    courses.ids!.length === 0 &&
+    projects.ids!.length === 0 &&
+    research.ids!.length === 0 &&
+    experience.ids!.length === 0 &&
+    activities.ids!.length === 0
+  )
+    return { error: "Select at least one class, project, research, job or activity." };
 
   if (b.instructions != null && typeof b.instructions !== "string")
     return { error: "Instructions must be text." };
@@ -108,6 +131,8 @@ export function parseResumeRequest(
       courseIds: courses.ids!,
       projectIds: projects.ids!,
       researchIds: research.ids!,
+      experienceIds: experience.ids!,
+      activityIds: activities.ids!,
       careerGoals,
       ...(instructions ? { instructions } : {}),
     },
@@ -168,16 +193,19 @@ export async function loadResumeInput(
 
   const toBlock = (e: ResumeEntry, label: string): EntryBlock => ({
     label,
+    organization: e.organization ? oneLine(e.organization) || null : null,
     description: e.description ? oneLine(e.description) || null : null,
     results: e.results ? oneLine(e.results) || null : null,
     skills: e.skills.map(oneLine).filter(Boolean),
   });
 
-  // Projects and research: only this student's, so another student's ids
-  // are ignored.
-  const [projectRows, researchRows] = await Promise.all([
+  // Projects, research, jobs and activities: only this student's, so
+  // another student's ids are ignored.
+  const [projectRows, researchRows, experienceRows, activityRows] = await Promise.all([
     getProjectsByIds(studentId, request.projectIds),
     getResearchByIds(studentId, request.researchIds ?? []),
+    experienceStore.getByIds(studentId, request.experienceIds ?? []),
+    activityStore.getByIds(studentId, request.activityIds ?? []),
   ]);
   const projects: EntryBlock[] = [];
   for (const p of projectRows) {
@@ -192,8 +220,21 @@ export async function loadResumeInput(
     sections.push({ kind: "research", label, researchId: r.id, title: r.title });
   }
 
+  const experience: EntryBlock[] = [];
+  for (const x of experienceRows) {
+    const label = unique(toLabel(oneLine(x.title)) || "Job");
+    experience.push(toBlock(x, label));
+    sections.push({ kind: "experience", label, experienceId: x.id, title: x.title });
+  }
+  const activities: EntryBlock[] = [];
+  for (const a of activityRows) {
+    const label = unique(toLabel(oneLine(a.title)) || "Activity");
+    activities.push(toBlock(a, label));
+    sections.push({ kind: "activity", label, activityId: a.id, title: a.title });
+  }
+
   const careerGoals = request.careerGoals.map(oneLine).filter(Boolean);
-  return { courses, projects, research, careerGoals, sections };
+  return { courses, projects, research, experience, activities, careerGoals, sections };
 }
 
 function inputBlocks(input: ResumeInput) {
@@ -203,12 +244,17 @@ function inputBlocks(input: ResumeInput) {
   }
   for (const p of input.projects) blocks.push(entryLines("Project", p));
   for (const r of input.research ?? []) blocks.push(entryLines("Research", r));
+  for (const x of input.experience ?? []) blocks.push(entryLines("Experience", x, "Employer"));
+  for (const a of input.activities ?? []) blocks.push(entryLines("Activity", a, "Role"));
   return blocks.join("\n\n");
 }
 
 // "Project: Budget App\nDescription: ...\nResults: ...\nTools and skills used: ..."
-export function entryLines(heading: string, e: EntryBlock) {
+// orgLabel names the organization line: "Employer" for a job, "Role" for
+// an activity.
+export function entryLines(heading: string, e: EntryBlock, orgLabel = "Organization") {
   const lines = [`${heading}: ${e.label}`];
+  if (e.organization) lines.push(`${orgLabel}: ${e.organization}`);
   if (e.description) lines.push(`Description: ${e.description}`);
   if (e.results) lines.push(`Results: ${e.results}`);
   if (e.skills.length > 0) lines.push(`Tools and skills used: ${e.skills.join(", ")}`);
@@ -223,11 +269,11 @@ Where it is accurate, choose wording, verbs and emphasis that are relevant to ${
   }. Never invent experience, employers, numbers or results that were not given.\n`;
 }
 
-const headerRule = `Start each section with its label exactly as written after "Course:", "Project:" or "Research:" above, followed by a colon, on its own line (for example "SER 491:"). Use the labels exactly once each, in the same order.`;
+const headerRule = `Start each section with its label exactly as written after "Course:", "Project:", "Research:", "Experience:" or "Activity:" above, followed by a colon, on its own line (for example "SER 491:"). Use the labels exactly once each, in the same order.`;
 
 export function buildResumePrompt(input: ResumeInput) {
   return `Act as a professional resume writer.
-I will provide skills learned in university courses, and projects and research the student worked on.
+I will provide skills learned in university courses, and projects, research, jobs and activities the student worked on.
 Transform these into strong, action-oriented resume bullet points.
 
 ${inputBlocks(input)}
@@ -235,7 +281,7 @@ ${goalLine(input.careerGoals)}
 Requirements:
 1. ${headerRule}
 2. Under each course, list 2-4 bullet points using strong action verbs (e.g., Engineered, Orchestrated, Developed).
-3. Under each project or research, list 2-3 bullet points describing what the student built, studied or did, based only on the description, results and tools given. Where results are given, state them in at least one bullet.
+3. Under each project, research, job or activity, list 2-3 bullet points describing what the student built, studied or did, based only on the description, results and tools given. Where results are given, state them in at least one bullet.
 4. Consolidate related skills within the same section where appropriate.
 5. Begin each bullet point with a dash (-) on its own line.
 6. Do not include any markdown formatting.
@@ -246,7 +292,7 @@ Requirements:
 export function buildTalkingPointsPrompt(input: ResumeInput) {
   return `Act as a technical interview coach.
 
-I will provide skills learned in university courses, and projects and research the student worked on.
+I will provide skills learned in university courses, and projects, research, jobs and activities the student worked on.
 Transform them into interview-ready talking points that a student can say out loud.
 
 ${inputBlocks(input)}
@@ -254,7 +300,7 @@ ${goalLine(input.careerGoals)}
 Requirements:
 1. ${headerRule}
 2. For each course skill provided, generate EXACTLY ONE talking point. Do NOT combine skills together, and do NOT create multiple talking points for a single skill.
-3. For each project or research, generate 2-3 talking points about what the student built or studied, the tools they used, the results and what they learned, based only on what was given.
+3. For each project, research, job or activity, generate 2-3 talking points about what the student built or studied, the tools they used, the results and what they learned, based only on what was given.
 4. Each talking point must be on its own new line and begin with a dash (-).
 5. Write each talking point in first-person language (e.g., "I built...", "I implemented...", "I worked with...").
 6. Each talking point should clearly explain what was done, reference tools, technologies, or concepts when possible, and sound natural for an interview response.

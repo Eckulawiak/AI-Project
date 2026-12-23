@@ -3,20 +3,48 @@
 // layout (see BACKEND ResumeExportModel). Sections are grouped the same way
 // as the download: one per kind, where its first block is.
 import React from "react";
-import type { DraftBlock, ResumeHeader, ResumeTemplate } from "../services/resumeApi";
+import type {
+  DraftBlock,
+  ResumeDetails,
+  ResumeHeader,
+  ResumeTemplate,
+} from "../services/resumeApi";
+import type { StudentProject } from "../services/projectsApi";
 import { TEMPLATES } from "../career/resumeTemplates";
 
 const SECTION_TITLE: Record<DraftBlock["kind"], string> = {
   course: "Relevant Coursework",
   project: "Projects",
   research: "Research",
+  experience: "Experience",
+  activity: "Activities & Leadership",
 };
 const UNIVERSITY = "Quinnipiac University";
 
+type Line = { label: string; text: string };
+type Entry = {
+  heading: string;
+  headingRight?: string;
+  detail?: string;
+  detailRight?: string;
+  lines?: Line[];
+  bullets: string[];
+};
+type Sec = { title: string; entries: Entry[]; lines?: Line[] };
 
-function sections(blocks: DraftBlock[]) {
-  const out: { title: string; entries: { heading: string; bullets: string[] }[] }[] = [];
-  const byKind = new Map<string, (typeof out)[number]>();
+const dateRange = (start?: string | null, end?: string | null) =>
+  start && end ? `${start} – ${end}` : start || end || "";
+const displayUrl = (url: string) =>
+  url.replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/+$/, "");
+
+// Same grouping as the download (BACKEND ResumeExportModel.buildResumeContent).
+function sections(
+  blocks: DraftBlock[],
+  details: ResumeDetails | null,
+  entries: Record<string, StudentProject>,
+) {
+  const out: Sec[] = [];
+  const byKind = new Map<string, Sec>();
   for (const b of blocks) {
     const bullets = b.bullets.map((x) => x.text.trim()).filter(Boolean);
     if (bullets.length === 0) continue;
@@ -26,10 +54,100 @@ function sections(blocks: DraftBlock[]) {
       byKind.set(b.kind, s);
       out.push(s);
     }
-    s.entries.push({ heading: b.heading, bullets });
+    const m = entries[b.key];
+    s.entries.push({
+      heading: b.heading,
+      headingRight: dateRange(m?.startDate, m?.endDate) || undefined,
+      detail: m?.organization || undefined,
+      detailRight: m?.location || undefined,
+      bullets,
+    });
   }
+  if (details?.certifications.length)
+    out.push({
+      title: "Certifications",
+      entries: [],
+      lines: details.certifications.map((c) => {
+        const source = [c.issuer, c.date].filter(Boolean).join(", ");
+        return { label: c.name, text: [source && `(${source})`, c.description].filter(Boolean).join(" ") };
+      }),
+    });
+  const itemLine = (x: { title: string; date: string; description: string }): Line => ({
+    label: x.title,
+    text: [x.date && `(${x.date})`, x.description].filter(Boolean).join(" "),
+  });
+  if (details?.achievements?.length)
+    out.push({ title: "Notable Achievements", entries: [], lines: details.achievements.map(itemLine) });
+  for (const c of details?.customSections ?? [])
+    if (c.items.length) out.push({ title: c.heading, entries: [], lines: c.items.map(itemLine) });
   return out;
 }
+
+function education(header: ResumeHeader | null, details: ResumeDetails | null): Entry[] {
+  if (!details?.education.length) {
+    const detail = [header?.major, header?.school].filter(Boolean).join(", ");
+    return [{ heading: UNIVERSITY, detail: detail || undefined, bullets: [] }];
+  }
+  return details.education.map((e) => {
+    const lines: Line[] = [];
+    if (e.honors) lines.push({ label: "Honors", text: e.honors });
+    return {
+      heading: e.institution,
+      headingRight: e.location || undefined,
+      // GPA would go here, after the degree
+      detail: [e.degree, e.field].filter(Boolean).join(", ") || undefined,
+      detailRight: dateRange(e.startDate, e.endDate) || undefined,
+      lines,
+      bullets: [],
+    };
+  });
+}
+
+function contact(header: ResumeHeader | null, details: ResumeDetails | null) {
+  const email = details?.contactEmail || header?.email;
+  const parts = [
+    email,
+    details?.phone,
+    details?.location,
+    details?.linkedinUrl && displayUrl(details.linkedinUrl),
+    details?.websiteUrl && displayUrl(details.websiteUrl),
+  ].filter(Boolean) as string[];
+  if (parts.length <= 1) parts.push(UNIVERSITY);
+  return parts.join("  |  ");
+}
+
+const Row: React.FC<{ className: string; text?: string; right?: string }> = ({
+  className,
+  text,
+  right,
+}) => (
+  <p className={`${className} rt-row`}>
+    <span>{text}</span>
+    {right && <span className="rt-right">{right}</span>}
+  </p>
+);
+
+const EntryView: React.FC<{ e: Entry }> = ({ e }) => (
+  <div className="rt-entry">
+    <Row className="rt-entry-heading" text={e.heading} right={e.headingRight} />
+    {(e.detail || e.detailRight) && <Row className="rt-detail" text={e.detail} right={e.detailRight} />}
+    {e.lines?.map((l, i) => <LineView key={i} l={l} />)}
+    {e.bullets.length > 0 && (
+      <ul className="rt-bullets">
+        {e.bullets.map((b, j) => (
+          <li key={j}>{b}</li>
+        ))}
+      </ul>
+    )}
+  </div>
+);
+
+const LineView: React.FC<{ l: Line }> = ({ l }) => (
+  <p className="rt-line">
+    <strong>{l.text ? `${l.label}: ` : l.label}</strong>
+    {l.text}
+  </p>
+);
 
 // A small drawing of each layout for the picker.
 const Thumb: React.FC<{ template: ResumeTemplate }> = ({ template }) => (
@@ -57,43 +175,38 @@ export const ResumePreview: React.FC<{
   template: ResumeTemplate;
   header: ResumeHeader | null;
   blocks: DraftBlock[];
-}> = ({ template, header, blocks }) => {
-  const contact = [header?.email, UNIVERSITY].filter(Boolean).join("  |  ");
-  const detail = [header?.major, header?.school].filter(Boolean).join(", ");
-  return (
-    <div className={`rt-paper rt-${template}`}>
-      <div className="rt-header">
-        <p className="rt-name">{header?.name || "Your Name"}</p>
-        <p className="rt-contact">{contact}</p>
-      </div>
-      <Section title="Education">
-        <p className="rt-entry-heading">{UNIVERSITY}</p>
-        {detail && <p className="rt-detail">{detail}</p>}
-      </Section>
-      {sections(blocks).map((s) => (
-        <Section key={s.title} title={s.title}>
-          {s.entries.map((e, i) => (
-            <div className="rt-entry" key={i}>
-              <p className="rt-entry-heading">{e.heading}</p>
-              <ul className="rt-bullets">
-                {e.bullets.map((b, j) => (
-                  <li key={j}>{b}</li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </Section>
-      ))}
+  details?: ResumeDetails | null;
+  entries?: Record<string, StudentProject>;
+}> = ({ template, header, blocks, details = null, entries = {} }) => (
+  <div className={`rt-paper rt-${template}`}>
+    <div className="rt-header">
+      <p className="rt-name">{header?.name || "Your Name"}</p>
+      <p className="rt-contact">{contact(header, details)}</p>
     </div>
-  );
-};
+    <Section title="Education">
+      {education(header, details).map((e, i) => (
+        <EntryView key={i} e={e} />
+      ))}
+    </Section>
+    {sections(blocks, details, entries).map((s, i) => (
+      <Section key={`${i}-${s.title}`} title={s.title}>
+        {s.entries.map((e, i) => (
+          <EntryView key={i} e={e} />
+        ))}
+        {s.lines?.map((l, i) => <LineView key={i} l={l} />)}
+      </Section>
+    ))}
+  </div>
+);
 
 const ResumeTemplatePicker: React.FC<{
   template: ResumeTemplate;
   onChange: (t: ResumeTemplate) => void;
   header: ResumeHeader | null;
   blocks: DraftBlock[];
-}> = ({ template, onChange, header, blocks }) => (
+  details?: ResumeDetails | null;
+  entries?: Record<string, StudentProject>;
+}> = ({ template, onChange, header, blocks, details, entries }) => (
   <section className="rp-panel rt-panel" aria-labelledby="rt-title">
     <h2 id="rt-title" className="card-title">
       Choose a template
@@ -124,7 +237,13 @@ const ResumeTemplatePicker: React.FC<{
       <p className="rt-preview-label">
         Preview: {TEMPLATES.find((t) => t.id === template)!.name}
       </p>
-      <ResumePreview template={template} header={header} blocks={blocks} />
+      <ResumePreview
+        template={template}
+        header={header}
+        blocks={blocks}
+        details={details}
+        entries={entries}
+      />
     </div>
   </section>
 );

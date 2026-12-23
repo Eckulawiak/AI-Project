@@ -186,3 +186,47 @@ test("instructions are limited and scrubbed like other student text", () => {
   assert.ok("error" in parseResumeRequest({ courseIds: [1], instructions: 42 }));
   assert.equal((parseResumeRequest({ courseIds: [1], instructions: "   " }) as any).request.instructions, undefined);
 });
+
+test("job and activity prompts name the employer or role, and requests accept their ids", () => {
+  const full = {
+    ...input,
+    experience: [
+      { label: "Patient Care Technician", organization: "Hartford HealthCare", description: "Cared for patients on a med-surg floor", skills: ["Patient care"] },
+    ],
+    activities: [
+      { label: "Student Government Association", organization: "Treasurer", description: "Ran the club funding budget", skills: ["Budgeting"] },
+    ],
+    sections: [
+      ...input.sections,
+      { kind: "experience" as const, label: "Patient Care Technician", experienceId: 7, title: "Patient Care Technician" },
+      { kind: "activity" as const, label: "Student Government Association", activityId: 8, title: "Student Government Association" },
+    ],
+  };
+  const job = buildBlockPrompt(full, full.sections[3]!);
+  assert.ok(job.includes("A job the student held: Patient Care Technician"));
+  assert.ok(job.includes("Employer: Hartford HealthCare"));
+  assert.ok(job.includes("bullet points for this job"));
+  assert.ok(!job.includes("Student Government"));
+  const activity = buildBlockPrompt(full, full.sections[4]!);
+  assert.ok(activity.includes("Role: Treasurer"));
+  const all = buildResumePrompt(full);
+  assert.ok(all.includes("Experience: Patient Care Technician"));
+  assert.ok(all.includes("Activity: Student Government Association"));
+
+  const parsed = parseResumeRequest({ experienceIds: [7], activityIds: [8] });
+  assert.ok("request" in parsed);
+  assert.deepEqual([parsed.request.experienceIds, parsed.request.activityIds], [[7], [8]]);
+  assert.ok("error" in parseResumeRequest({ experienceIds: ["x"] }));
+});
+
+test("entries accept organization, location and dates", () => {
+  const parsed = parseEntryInput(
+    { title: "Server", organization: "Olive Garden", location: "Hamden, CT", startDate: "Summer 2024", endDate: "Present" },
+    "job",
+  );
+  assert.ok("input" in parsed);
+  assert.equal(parsed.input.organization, "Olive Garden");
+  assert.equal(parsed.input.start_date, "Summer 2024");
+  assert.equal(parsed.input.end_date, "Present");
+  assert.ok("error" in parseEntryInput({ title: "Server", startDate: "x".repeat(41) }, "job"));
+});

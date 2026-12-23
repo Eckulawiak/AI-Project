@@ -37,16 +37,24 @@ const failedMessage = (failures: AiFailure[]) =>
     ? BUSY
     : FAILED;
 
-export type BlockKind = "course" | "project" | "research";
+export type BlockKind = "course" | "project" | "research" | "experience" | "activity";
 
 export const blockKey = (kind: BlockKind, id: number) => `${kind}:${id}`;
 
-const refIdOf = (section: ResumeSection) =>
-  section.kind === "course"
-    ? section.courseId
-    : section.kind === "project"
-      ? section.projectId
-      : section.researchId;
+const refIdOf = (section: ResumeSection) => {
+  switch (section.kind) {
+    case "course":
+      return section.courseId;
+    case "project":
+      return section.projectId;
+    case "research":
+      return section.researchId;
+    case "experience":
+      return section.experienceId;
+    case "activity":
+      return section.activityId;
+  }
+};
 
 function headingFor(section: ResumeSection) {
   return section.kind === "course"
@@ -71,9 +79,15 @@ function sectionContext(input: ResumeInput, section: ResumeSection) {
   } else if (section.kind === "project") {
     const p = input.projects.find((x) => x.label === section.label)!;
     source = entryLines("A project the student worked on", p);
-  } else {
+  } else if (section.kind === "research") {
     const r = (input.research ?? []).find((x) => x.label === section.label)!;
     source = entryLines("Research the student did", r);
+  } else if (section.kind === "experience") {
+    const x = (input.experience ?? []).find((e) => e.label === section.label)!;
+    source = entryLines("A job the student held", x, "Employer");
+  } else {
+    const a = (input.activities ?? []).find((e) => e.label === section.label)!;
+    source = entryLines("An activity the student took part in", a, "Role");
   }
 
   const goals = input.careerGoals;
@@ -101,7 +115,7 @@ export function buildBlockPrompt(input: ResumeInput, section: ResumeSection, ins
 
 ${sectionContext(input, section)}${studentRequest(instructions)}
 Write ${section.kind === "course" ? "2 to 4" : "2 to 3"} resume bullet points for this ${
-    section.kind
+    section.kind === "experience" ? "job" : section.kind
   }.
 
 Rules:
@@ -152,7 +166,7 @@ const header = (line: string) =>
   line
     .replace(/^#+\s*/, "")
     .replace(/\*\*|__/g, "")
-    .replace(/^(course|project|research)\s*:\s*/i, "")
+    .replace(/^(course|project|research|experience|activity)\s*:\s*/i, "")
     .replace(/:\s*$/, "")
     .trim()
     .toLowerCase();
@@ -241,7 +255,14 @@ async function generateMany(input: ResumeInput): Promise<ResumeBlock[]> {
   });
 }
 
-// One block per course, project and research picked, in the order picked. A course
+const noun: Record<Exclude<BlockKind, "course">, string> = {
+  project: "project",
+  research: "research",
+  experience: "job",
+  activity: "activity",
+};
+
+// One block per course, project, research, job and activity picked, in the order picked. A course
 // with no mapped skills comes back with an error instead of bullets.
 export async function generateBlocks(
   studentId: number,
@@ -270,7 +291,7 @@ export async function generateBlocks(
   // A project or research that was deleted (or isn't this student's) gets
   // an error the student can act on, instead of no answer at all, which
   // the page showed as a failed regenerate.
-  const gone = (kind: "project" | "research", ids: number[]): ResumeBlock[] =>
+  const gone = (kind: Exclude<BlockKind, "course">, ids: number[]): ResumeBlock[] =>
     ids
       .filter((id) => !generated.has(blockKey(kind, id)))
       .map((id) => ({
@@ -279,7 +300,7 @@ export async function generateBlocks(
         refId: id,
         heading: "",
         bullets: [],
-        error: `This ${kind} was deleted, so there's nothing to write about. Remove this section or add the ${kind} again.`,
+        error: `This ${noun[kind]} was deleted, so there's nothing to write about. Remove this section or add the ${noun[kind]} again.`,
       }));
 
   return [
@@ -287,5 +308,7 @@ export async function generateBlocks(
     ...unmapped,
     ...gone("project", request.projectIds),
     ...gone("research", request.researchIds ?? []),
+    ...gone("experience", request.experienceIds ?? []),
+    ...gone("activity", request.activityIds ?? []),
   ];
 }
