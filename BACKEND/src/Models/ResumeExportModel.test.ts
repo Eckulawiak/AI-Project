@@ -118,6 +118,12 @@ const details = {
   certifications: [
     { name: "AWS Cloud Practitioner", issuer: "Amazon Web Services", date: "March 2026", description: "" },
   ],
+  achievements: [
+    { title: "Best Paper Award", date: "Dec 2026", description: "IEEE student conference" },
+  ],
+  customSections: [
+    { heading: "Volunteer Work", items: [{ title: "Habitat for Humanity", date: "2025", description: "" }] },
+  ],
 };
 
 const fullBlocks: Block[] = [
@@ -158,7 +164,13 @@ test("resume details and entry dates fill in the full resume", () => {
     "Experience",
     "Activities & Leadership",
     "Certifications",
+    "Notable Achievements",
+    "Volunteer Work",
   ]);
+  assert.deepEqual(content.sections[6]!.lines, [
+    { label: "Best Paper Award", text: "(Dec 2026) IEEE student conference" },
+  ]);
+  assert.deepEqual(content.sections[7]!.lines, [{ label: "Habitat for Humanity", text: "(2025)" }]);
   const job = content.sections[3]!.entries[0]!;
   assert.equal(job.headingRight, "Summer 2024 – Summer 2025");
   assert.equal(job.detail, "TSR Electric");
@@ -183,6 +195,8 @@ test("the full resume renders in both formats and templates", async () => {
       "Summer 2024 – Summer 2025",
       "Databases, Cloud Computing",
       "AWS Cloud Practitioner",
+      "Best Paper Award",
+      "Habitat for Humanity",
       "Managed chapter finances",
     ])
       assert.ok(text.includes(want.replace(/&/g, "&amp;")), `${template}: ${want}`);
@@ -203,6 +217,15 @@ test("resume details are checked and blank entries dropped", () => {
   assert.match((parseDetails({ websiteUrl: "javascript:alert(1)" }) as any).error, /web address/);
   assert.match((parseDetails({ contactEmail: "nope" }) as any).error, /email address/);
   assert.match((parseDetails({ education: [{ degree: "BS" }] }) as any).error, /school a name/);
+  assert.match(
+    (parseDetails({ customSections: [{ heading: "", items: [{ title: "Habitat" }] }] }) as any).error,
+    /heading for your resume/,
+  );
+  assert.match((parseDetails({ customSections: [{ heading: "Volunteer", items: [] }] }) as any).error, /at least one item/);
+  assert.match((parseDetails({ achievements: [{ date: "2025" }] }) as any).error, /item a title/);
+  const blank = parseDetails({ achievements: [{ title: " " }], customSections: [{ heading: "", items: [{}] }] });
+  assert.ok("details" in blank);
+  assert.deepEqual([blank.details.achievements, blank.details.customSections], [[], []]);
 });
 
 test("file names are safe and named after the student", () => {

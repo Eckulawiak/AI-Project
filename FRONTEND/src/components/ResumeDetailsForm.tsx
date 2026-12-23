@@ -1,5 +1,5 @@
-// The parts of the resume the AI never writes: contact details, education
-// and certifications. (Grouped skills are a separate feature still to come.) Typed once, saved with one button, and
+// The parts of the resume the AI never writes: contact details, education,
+// certifications, notable achievements and custom sections. (Grouped skills are a separate feature still to come.) Typed once, saved with one button, and
 // placed on every download as they are. None of it is sent to the AI.
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -8,6 +8,7 @@ import {
   getDetails,
   saveDetails,
   type Certification,
+  type DetailItem,
   type EducationEntry,
   type ResumeDetails,
   type ResumeHeader,
@@ -33,6 +34,7 @@ const EMPTY_EDU: EducationEntry = {
   coursework: "",
 };
 const EMPTY_CERT: Certification = { name: "", issuer: "", date: "", description: "" };
+const EMPTY_ITEM: DetailItem = { title: "", date: "", description: "" };
 
 const toForm = (d: ResumeDetails, header: ResumeHeader | null): Form => ({
   phone: d.phone,
@@ -47,6 +49,8 @@ const toForm = (d: ResumeDetails, header: ResumeHeader | null): Form => ({
     ? d.education
     : [{ ...EMPTY_EDU, institution: "Quinnipiac University", location: "Hamden, CT", field: header?.major ?? "" }],
   certifications: d.certifications,
+  achievements: d.achievements ?? [],
+  customSections: d.customSections ?? [],
 });
 
 const formKey = (f: Form) => JSON.stringify(f);
@@ -105,13 +109,36 @@ const ResumeDetailsForm: React.FC<Props> = ({ header, onChange }) => {
     setForm({ ...form, ...patch });
     setSavedNote(false);
   };
-  const setAt = <K extends "education" | "certifications">(
+  const setAt = <K extends "education" | "certifications" | "achievements">(
     key: K,
     i: number,
     patch: Partial<Form[K][number]>,
   ) => set({ [key]: form[key].map((x, j) => (j === i ? { ...x, ...patch } : x)) } as Partial<Form>);
-  const removeAt = (key: "education" | "certifications", i: number) =>
+  const removeAt = (key: "education" | "certifications" | "achievements" | "customSections", i: number) =>
     set({ [key]: (form[key] as unknown[]).filter((_, j) => j !== i) } as Partial<Form>);
+  // custom sections: their heading, and the items inside them
+  const setSection = (i: number, fn: (s: Form["customSections"][number]) => Form["customSections"][number]) =>
+    set({ customSections: form.customSections.map((s, j) => (j === i ? fn(s) : s)) });
+  const setSectionItem = (i: number, k: number, patch: Partial<DetailItem>) =>
+    setSection(i, (s) => ({ ...s, items: s.items.map((x, j) => (j === k ? { ...x, ...patch } : x)) }));
+
+  // title, date and description: one line of achievements or a custom section
+  const itemFields = (
+    id: string,
+    it: DetailItem,
+    onPatch: (patch: Partial<DetailItem>) => void,
+    titleLabel: string,
+    titlePlaceholder: string,
+    descriptionPlaceholder: string,
+  ) => (
+    <>
+      <div className="ri-field-row rd-item-row">
+        {input(`${id}-title`, titleLabel, it.title, (v) => onPatch({ title: v }), L.itemTitle, titlePlaceholder)}
+        {input(`${id}-date`, "Date (optional)", it.date, (v) => onPatch({ date: v }), L.date, "e.g. Spring 2025")}
+      </div>
+      {input(`${id}-desc`, "Details (optional)", it.description, (v) => onPatch({ description: v }), L.itemDescription, descriptionPlaceholder)}
+    </>
+  );
 
   // What is saved now becomes the form's starting point. Typing done while
   // the save was running is kept, and still shows as unsaved.
@@ -169,26 +196,12 @@ const ResumeDetailsForm: React.FC<Props> = ({ header, onChange }) => {
       <div className="rd-head">
         <div>
           <h2 id="rd-title" className="card-title">
-            Resume details
+            Your info
           </h2>
           <p className="ri-hint">
-            Contact info, education and certifications go on your resume exactly as you type them. They're never sent to the AI.
+            How employers reach you, where you study, and anything else you want listed. These go on
+            your resume exactly as you type them and are never sent to the AI.
           </p>
-        </div>
-        <div className="rd-save">
-          {savedNote && !dirty && (
-            <span className="rp-save-status" role="status">
-              <i className="bi bi-cloud-check" aria-hidden="true" /> Saved
-            </span>
-          )}
-          <button
-            type="button"
-            className="btn-generate"
-            onClick={() => void save()}
-            disabled={!dirty || saving}
-          >
-            {saving ? "Saving…" : "Save details"}
-          </button>
         </div>
       </div>
       {error && (
@@ -298,7 +311,107 @@ const ResumeDetailsForm: React.FC<Props> = ({ header, onChange }) => {
         )}
       </details>
 
+      <details className="rd-group" open={form.achievements.length > 0}>
+        <summary>Notable achievements ({form.achievements.length})</summary>
+        <p className="ri-hint rd-note">
+          Awards, honors, scholarships, publications, presentations: anything you're proud of.
+        </p>
+        {form.achievements.map((a, i) => (
+          <fieldset className="rd-item" key={i}>
+            <legend className="sr-only">Achievement {i + 1}</legend>
+            {itemFields(
+              `rd-ach-${i}`,
+              a,
+              (patch) => setAt("achievements", i, patch),
+              "Achievement",
+              "e.g. Presidential Scholarship, Best Poster Award",
+              "e.g. Awarded to the top 5% of incoming students",
+            )}
+            <button type="button" className="ri-link-btn rd-remove" onClick={() => removeAt("achievements", i)}>
+              <i className="bi bi-trash" aria-hidden="true" /> Remove this achievement
+            </button>
+          </fieldset>
+        ))}
+        {form.achievements.length < L.maxAchievements && (
+          <button type="button" className="ri-link-btn" onClick={() => set({ achievements: [...form.achievements, { ...EMPTY_ITEM }] })}>
+            <i className="bi bi-plus-lg" aria-hidden="true" /> Add an achievement
+          </button>
+        )}
+      </details>
+
+      <details className="rd-group" open={form.customSections.length > 0}>
+        <summary>Other sections ({form.customSections.length})</summary>
+        <p className="ri-hint rd-note">
+          Anything else, under a heading you choose, like "Volunteer Work", "Languages" or "Clinical
+          Rotations".
+        </p>
+        {form.customSections.map((sec, i) => (
+          <fieldset className="rd-item" key={i}>
+            <legend className="sr-only">Section {i + 1}</legend>
+            {input(`rd-sec-${i}-heading`, "Section heading on your resume", sec.heading, (v) => setSection(i, (s) => ({ ...s, heading: v })), L.heading, "e.g. Volunteer Work")}
+            {sec.items.map((it, k) => (
+              <div className="rd-subitem" key={k}>
+                {itemFields(
+                  `rd-sec-${i}-${k}`,
+                  it,
+                  (patch) => setSectionItem(i, k, patch),
+                  "Item",
+                  "e.g. Connecticut Food Bank",
+                  "e.g. Packed and delivered meals every other weekend",
+                )}
+                <button
+                  type="button"
+                  className="ri-link-btn rd-remove"
+                  onClick={() => setSection(i, (s) => ({ ...s, items: s.items.filter((_, j) => j !== k) }))}
+                >
+                  <i className="bi bi-x-lg" aria-hidden="true" /> Remove this item
+                </button>
+              </div>
+            ))}
+            {sec.items.length < L.maxItems && (
+              <button
+                type="button"
+                className="ri-link-btn"
+                onClick={() => setSection(i, (s) => ({ ...s, items: [...s.items, { ...EMPTY_ITEM }] }))}
+              >
+                <i className="bi bi-plus-lg" aria-hidden="true" /> Add an item
+              </button>
+            )}
+            <button type="button" className="ri-link-btn rd-remove" onClick={() => removeAt("customSections", i)}>
+              <i className="bi bi-trash" aria-hidden="true" /> Remove this section
+            </button>
+          </fieldset>
+        ))}
+        {form.customSections.length < L.maxCustomSections && (
+          <button
+            type="button"
+            className="ri-link-btn"
+            onClick={() => set({ customSections: [...form.customSections, { heading: "", items: [{ ...EMPTY_ITEM }] }] })}
+          >
+            <i className="bi bi-plus-lg" aria-hidden="true" /> Add a section
+          </button>
+        )}
+      </details>
+
       {/* Grouped skills (a separate feature) would go here */}
+
+      <div className="rd-footer">
+        <div className="rd-save">
+          {savedNote && !dirty && (
+            <span className="rp-save-status" role="status">
+              <i className="bi bi-cloud-check" aria-hidden="true" /> Saved
+            </span>
+          )}
+          <button
+            type="button"
+            className="btn-generate"
+            onClick={() => void save()}
+            disabled={!dirty || saving}
+          >
+            {saving ? "Saving…" : "Save details"}
+          </button>
+        </div>
+      </div>
     </section>
   );
 };

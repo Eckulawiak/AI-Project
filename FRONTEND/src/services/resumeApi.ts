@@ -131,6 +131,19 @@ export interface Certification {
   description: string;
 }
 
+// One line of Notable Achievements or of a custom section.
+export interface DetailItem {
+  title: string;
+  date: string;
+  description: string;
+}
+
+// A section with the student's own heading, e.g. "Volunteer Work".
+export interface CustomSection {
+  heading: string;
+  items: DetailItem[];
+}
+
 export interface ResumeDetails {
   phone: string;
   location: string;
@@ -139,6 +152,8 @@ export interface ResumeDetails {
   websiteUrl: string;
   education: EducationEntry[];
   certifications: Certification[];
+  achievements: DetailItem[];
+  customSections: CustomSection[];
   updatedAt: string | null;
 }
 
@@ -159,6 +174,12 @@ export const DETAILS_LIMITS = {
   certName: 120,
   issuer: 120,
   certDescription: 300,
+  maxAchievements: 15,
+  maxCustomSections: 5,
+  heading: 60,
+  maxItems: 15,
+  itemTitle: 150,
+  itemDescription: 300,
 };
 
 export const getDetails = () => apiClient<ResumeDetails>("/api/resume/details");

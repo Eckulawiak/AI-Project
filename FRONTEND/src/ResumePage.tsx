@@ -131,6 +131,64 @@ const toDraft = (blocks: UiBlock[]): DraftBlock[] =>
         .filter((x) => x.text),
     }));
 
+const STEPS = ["Your info", "What to include", "Edit bullet points", "Template & download"];
+
+const PICK_TITLE: Record<EntryKind, string> = {
+  project: "Projects",
+  research: "Research",
+  experience: "Work experience",
+  activity: "Activities & leadership",
+};
+
+// The four steps across the top; any step can be opened from here.
+const StepNav: React.FC<{ step: number; onStep: (n: number) => void; canDownload: boolean }> = ({
+  step,
+  onStep,
+  canDownload,
+}) => (
+  <nav className="rp-steps" aria-label="Resume builder steps">
+    <ol>
+      {STEPS.map((label, i) => (
+        <li key={label}>
+          <button
+            type="button"
+            className={`rp-step${i === step ? " current" : ""}${i < step ? " done" : ""}`}
+            aria-current={i === step ? "step" : undefined}
+            disabled={i === 3 && !canDownload}
+            onClick={() => onStep(i)}
+          >
+            <span className="rp-step-num" aria-hidden="true">
+              {i < step ? <i className="bi bi-check-lg" /> : i + 1}
+            </span>
+            <span className="rp-step-label">{label}</span>
+          </button>
+        </li>
+      ))}
+    </ol>
+  </nav>
+);
+
+const StepFooter: React.FC<{ onBack?: () => void; onNext?: () => void; nextLabel?: string }> = ({
+  onBack,
+  onNext,
+  nextLabel,
+}) => (
+  <div className="rp-step-footer">
+    {onBack ? (
+      <button type="button" className="btn-export" onClick={onBack}>
+        <i className="bi bi-arrow-left" aria-hidden="true" /> Back
+      </button>
+    ) : (
+      <span />
+    )}
+    {onNext && nextLabel && (
+      <button type="button" className="btn-generate" onClick={onNext}>
+        {nextLabel} <i className="bi bi-arrow-right" aria-hidden="true" />
+      </button>
+    )}
+  </div>
+);
+
 // Shows its children only after a second, so quick replies don't flash a
 // spinner (REQ-PERF-1: loading indicator after 1 s).
 const AfterOneSecond: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -179,6 +237,15 @@ const ResumePage: React.FC = () => {
   // headings and the preview's dates and employers
   const [savedEntries, setSavedEntries] = useState<Record<string, StudentProject>>({});
   const [details, setDetails] = useState<ResumeDetails | null>(null);
+  // which step of the builder is showing; a returning student with a saved
+  // resume starts on Edit
+  const [step, setStep] = useState(0);
+  const stepChosen = useRef(false);
+  const goTo = (n: number) => {
+    stepChosen.current = true;
+    setStep(n);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
   const [goals, setGoals] = useState<string[]>([""]);
 
   // the resume
@@ -242,6 +309,7 @@ const ResumePage: React.FC = () => {
         setReviewedAt(draft.reviewedAt ?? null);
         setRestored(!!restore);
         setDraftLoaded(true);
+        if (!stepChosen.current && (restore ?? draft.blocks).length > 0) setStep(2);
       })
       .catch((e) => setSaveError(`Couldn't load your saved resume. ${errorText(e)}`));
   }, []);
@@ -334,6 +402,7 @@ const ResumePage: React.FC = () => {
   // --- generate new sections (REQ-RES-2) ---
   const generateNew = async () => {
     if (newCount === 0) return;
+    goTo(2);
     const pending: UiBlock[] = [
       ...newCourseIds.map((id) => ({ kind: "course" as BlockKind, id })),
       ...ENTRY_KINDS.flatMap((kind) => newIds(kind).map((id) => ({ kind: kind as BlockKind, id }))),
@@ -649,7 +718,7 @@ const ResumePage: React.FC = () => {
               {who && <span className="rp-who"> · {who}</span>}
             </p>
           </div>
-          <div className="rp-save">
+          <div className="rp-save" hidden={step !== 2}>
             <span className={`rp-save-status${saveError && dirty ? " failed" : ""}`} role="status">
               {conflict ? (
                 "Changed in another tab"
@@ -728,17 +797,32 @@ const ResumePage: React.FC = () => {
           </p>
         )}
 
-        <ResumeDetailsForm header={header} onChange={setDetails} />
+        <StepNav step={step} onStep={goTo} canDownload={savedBullets > 0 || blocks.length > 0} />
 
-        <div className="rp-layout">
-          {/* ---------------- what to include ---------------- */}
-          <section className="rp-panel" aria-labelledby="rp-include-title">
+        {/* ---------------- step 1: your info ---------------- */}
+        <div hidden={step !== 0}>
+          <ResumeDetailsForm header={header} onChange={setDetails} />
+          <StepFooter onNext={() => goTo(1)} nextLabel="Next: add your experience" />
+        </div>
+
+        {/* ---------------- step 2: what to include ---------------- */}
+        <div hidden={step !== 1}>
+          <section className="rp-panel rp-step-panel" aria-labelledby="rp-include-title">
             <h2 id="rp-include-title" className="card-title">
-              What to include
+              What should your resume talk about?
             </h2>
+            <p className="ri-hint">
+              Open a section to add or pick items. The AI writes bullet points for each one you pick.
+            </p>
 
-            <div className="card-row">
-              <span className="field-label">Classes</span>
+            <details className="rp-pick">
+              <summary>
+                <span className="rp-pick-title">Classes</span>
+                <span className="rp-pick-count">
+                  {newCourseIds.length > 0 ? `${newCourseIds.length} picked` : ""}
+                </span>
+              </summary>
+              <div className="card-row">
               {!profile?.majorId ? (
                 <p className="ri-hint">
                   <Link to="/skill-assessment">Add your major</Link> to see your classes here.
@@ -812,21 +896,36 @@ const ResumePage: React.FC = () => {
                   )}
                 </>
               )}
-            </div>
+              </div>
+            </details>
 
             {ENTRY_KINDS.map((kind) => (
-              <ResumeEntries
-                key={kind}
-                kind={kind}
-                selectedIds={entryIds[kind]}
-                onToggle={(id) => updateIds(kind, (s) => toggleIn(s, id))}
-                onAdded={(id) => updateIds(kind, (s) => new Set(s).add(id))}
-                onDeleted={(id) => updateIds(kind, (s) => without(s, id))}
-                onLoaded={(rows) => entriesLoaded(kind, rows)}
-              />
+              <details className="rp-pick" key={kind}>
+                <summary>
+                  <span className="rp-pick-title">{PICK_TITLE[kind]}</span>
+                  <span className="rp-pick-count">
+                    {newIds(kind).length > 0 ? `${newIds(kind).length} picked` : ""}
+                  </span>
+                </summary>
+                <ResumeEntries
+                  kind={kind}
+                  hideHeading
+                  selectedIds={entryIds[kind]}
+                  onToggle={(id) => updateIds(kind, (s) => toggleIn(s, id))}
+                  onAdded={(id) => updateIds(kind, (s) => new Set(s).add(id))}
+                  onDeleted={(id) => updateIds(kind, (s) => without(s, id))}
+                  onLoaded={(rows) => entriesLoaded(kind, rows)}
+                />
+              </details>
             ))}
 
-            <CareerGoalsInput goals={goals} onChange={setGoals} />
+            <details className="rp-pick">
+              <summary>
+                <span className="rp-pick-title">Career goal</span>
+                <span className="rp-pick-count">{careerGoals().length > 0 ? careerGoals()[0] : "Optional"}</span>
+              </summary>
+              <CareerGoalsInput goals={goals} onChange={setGoals} />
+            </details>
 
             <button
               type="button"
@@ -845,9 +944,16 @@ const ResumePage: React.FC = () => {
               to the AI. Grades and personal details never are.
             </p>
           </section>
+          <StepFooter
+            onBack={() => goTo(0)}
+            onNext={() => goTo(2)}
+            nextLabel={blocks.length > 0 ? "Next: edit your bullet points" : undefined}
+          />
+        </div>
 
-          {/* ---------------- the resume ---------------- */}
-          <section className="rp-panel rp-resume" aria-labelledby="rp-resume-title">
+        {/* ---------------- step 3: edit bullet points ---------------- */}
+        <div hidden={step !== 2}>
+          <section className="rp-panel rp-step-panel rp-resume" aria-labelledby="rp-resume-title">
             <div className="rp-resume-head">
               <h2 id="rp-resume-title" className="card-title">
                 Your resume
@@ -864,9 +970,12 @@ const ResumePage: React.FC = () => {
 
             {blocks.length === 0 && (
               <p className="placeholder-text rp-empty">
-                Pick classes, projects, research, jobs or activities on the left and click{" "}
-                <strong>Write bullet points</strong>. Each one gets its own section that you can edit
-                or regenerate.
+                Nothing here yet.{" "}
+                <button type="button" className="rp-inline-link" onClick={() => goTo(1)}>
+                  Pick what to include
+                </button>{" "}
+                and click <strong>Write bullet points</strong>. Each class, project, job or activity
+                gets its own section that you can edit or regenerate.
               </p>
             )}
 
@@ -966,8 +1075,15 @@ const ResumePage: React.FC = () => {
               </article>
             ))}
           </section>
+          <StepFooter
+            onBack={() => goTo(1)}
+            onNext={() => goTo(3)}
+            nextLabel={draft.some((b) => b.bullets.length > 0) ? "Next: pick a template and download" : undefined}
+          />
         </div>
 
+        {/* ---------------- step 4: template and download ---------------- */}
+        <div hidden={step !== 3}>
         {/* REQ-RES-3: once there are bullet points, place them in a template */}
         {draft.some((b) => b.bullets.length > 0) && (
           <ResumeTemplatePicker
@@ -1031,6 +1147,15 @@ const ResumePage: React.FC = () => {
             </div>
           </section>
         )}
+        {!draft.some((b) => b.bullets.length > 0) && savedBullets === 0 && (
+          <section className="rp-panel rp-step-panel">
+            <p className="placeholder-text rp-empty">
+              Write some bullet points first, then come back here to pick a template and download.
+            </p>
+          </section>
+        )}
+        <StepFooter onBack={() => goTo(2)} />
+        </div>
       </main>
 
       {promptFor &&

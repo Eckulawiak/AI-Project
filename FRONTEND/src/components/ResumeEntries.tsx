@@ -30,6 +30,8 @@ interface Props {
   onDeleted: (id: number) => void;
   // the saved entries, whenever they load or change
   onLoaded?: (rows: StudentProject[]) => void;
+  // leave out the heading, when a surrounding section already shows it
+  hideHeading?: boolean;
 }
 
 // Everything that differs between the Projects and Research sections.
@@ -179,6 +181,7 @@ const ResumeEntries: React.FC<Props> = ({
   onAdded,
   onDeleted,
   onLoaded,
+  hideHeading = false,
 }) => {
   const cfg = CONFIG[kind];
   const { api } = cfg;
@@ -294,7 +297,7 @@ const ResumeEntries: React.FC<Props> = ({
 
   return (
     <div className="card-row">
-      <span className="field-label">{cfg.heading}</span>
+      {!hideHeading && <span className="field-label">{cfg.heading}</span>}
       <p className="ri-hint">{cfg.hint}</p>
 
       {projects === null ? (

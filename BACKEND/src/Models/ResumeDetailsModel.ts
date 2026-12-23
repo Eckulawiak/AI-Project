@@ -1,6 +1,7 @@
 // The parts of a resume the AI never writes (student_resume_details, one
-// row per student): contact details, education entries and
-// certifications. Grouped skills are a separate feature still to come. The
+// row per student): contact details, education entries, certifications,
+// notable achievements (awards, honors, publications) and custom sections
+// the student names themselves. Grouped skills are a separate feature still to come. The
 // student types them once on the Resume page and
 // they go on every download as they are. None of it is sent to the AI.
 import { supabase } from "../Database/supabaseClient.js";
@@ -24,6 +25,13 @@ export type Certification = {
   description: string;
 };
 
+// One line of Notable Achievements or of a custom section:
+// "Dean's List (Fall 2024): top 10% of the School of Nursing"
+export type DetailItem = { title: string; date: string; description: string };
+
+// A section with the student's own heading, e.g. "Volunteer Work".
+export type CustomSection = { heading: string; items: DetailItem[] };
+
 export type ResumeDetails = {
   phone: string;
   location: string;
@@ -32,6 +40,8 @@ export type ResumeDetails = {
   websiteUrl: string;
   education: EducationEntry[];
   certifications: Certification[];
+  achievements: DetailItem[];
+  customSections: CustomSection[];
   updatedAt: string | null;
 };
 
@@ -51,6 +61,12 @@ export const DETAILS_LIMITS = {
   certName: 120,
   issuer: 120,
   certDescription: 300,
+  maxAchievements: 15,
+  maxCustomSections: 5,
+  heading: 60,
+  maxItems: 15,
+  itemTitle: 150,
+  itemDescription: 300,
 };
 
 export const EMPTY_DETAILS: ResumeDetails = {
@@ -61,6 +77,8 @@ export const EMPTY_DETAILS: ResumeDetails = {
   websiteUrl: "",
   education: [],
   certifications: [],
+  achievements: [],
+  customSections: [],
   updatedAt: null,
 };
 
@@ -143,6 +161,36 @@ export function parseDetails(body: unknown): { details: ResumeDetails } | { erro
       certifications.push(cert);
     }
 
+    // one line of achievements or a custom section; null when left blank
+    const item = (raw: unknown): DetailItem | null => {
+      const x = (raw ?? {}) as Record<string, unknown>;
+      const it: DetailItem = {
+        title: text(x.title, L.itemTitle, "Title"),
+        date: text(x.date, L.date, "Date"),
+        description: text(x.description, L.itemDescription, "Description"),
+      };
+      if (!it.title && !it.date && !it.description) return null;
+      if (!it.title) throw new DetailsError("Give each item a title.");
+      return it;
+    };
+
+    const achievements = list(b.achievements, L.maxAchievements, "Achievements")
+      .map(item)
+      .filter((x): x is DetailItem => x !== null);
+
+    const customSections: CustomSection[] = [];
+    for (const raw of list(b.customSections, L.maxCustomSections, "Custom sections")) {
+      const c = (raw ?? {}) as Record<string, unknown>;
+      const heading = text(c.heading, L.heading, "Section heading");
+      const items = list(c.items, L.maxItems, "Items in a section")
+        .map(item)
+        .filter((x): x is DetailItem => x !== null);
+      if (!heading && items.length === 0) continue;
+      if (!heading) throw new DetailsError("Give each custom section a heading for your resume.");
+      if (items.length === 0) throw new DetailsError(`Add at least one item under "${heading}".`);
+      customSections.push({ heading, items });
+    }
+
     return {
       details: {
         phone: text(b.phone, L.phone, "Phone"),
@@ -152,6 +200,8 @@ export function parseDetails(body: unknown): { details: ResumeDetails } | { erro
         websiteUrl: cleanUrl(b.websiteUrl, "Website"),
         education,
         certifications,
+        achievements,
+        customSections,
         updatedAt: null,
       },
     };
@@ -162,7 +212,7 @@ export function parseDetails(body: unknown): { details: ResumeDetails } | { erro
 }
 
 const COLUMNS =
-  "phone, location, contact_email, linkedin_url, website_url, education, certifications, updated_at";
+  "phone, location, contact_email, linkedin_url, website_url, education, certifications, achievements, custom_sections, updated_at";
 
 const arr = <T>(v: unknown) => (Array.isArray(v) ? (v as T[]) : []);
 
@@ -176,6 +226,8 @@ function toDetails(row: any): ResumeDetails {
     websiteUrl: row.website_url ?? "",
     education: arr<EducationEntry>(row.education),
     certifications: arr<Certification>(row.certifications),
+    achievements: arr<DetailItem>(row.achievements),
+    customSections: arr<CustomSection>(row.custom_sections),
     updatedAt: row.updated_at ?? null,
   };
 }
@@ -240,6 +292,8 @@ export async function saveDetails(
     website_url: d.websiteUrl || null,
     education: d.education,
     certifications: d.certifications,
+    achievements: d.achievements,
+    custom_sections: d.customSections,
     updated_at: new Date().toISOString(),
   };
   const table = () => supabase.from("student_resume_details");

@@ -7,8 +7,9 @@
 // line at the top (email, phone, location, LinkedIn, website),
 // then Education, then one section per kind of block (Relevant
 // Coursework, Projects, Research, Experience, Activities & Leadership) in
-// the order the student arranged them, then Certifications. Contact
-// details, education and certifications come from the
+// the order the student arranged them, then Certifications, Notable
+// Achievements and the student's own custom sections. Contact details,
+// education, certifications, achievements and custom sections come from the
 // student's resume details (ResumeDetailsModel); entry dates, employer and
 // location from the saved project, research, job or activity. The student picks one of two templates (REQ-RES-3):
 //   classic - centered name, uppercase section titles over a navy rule
@@ -42,6 +43,7 @@ import {
   EMPTY_DETAILS,
   getDetailsForExport,
   isMissingSchema,
+  type DetailItem,
   type ResumeDetails,
 } from "./ResumeDetailsModel.js";
 import { entryStore, type EntryTable, type ResumeEntry as SavedEntry } from "./ResumeEntriesModel.js";
@@ -157,8 +159,8 @@ function educationEntries(header: ResumeHeader, details: ResumeDetails): ResumeE
 
 // Group the student's blocks into resume sections. A section appears where
 // the student's first block of that kind is; blocks keep their order inside
-// it. Sections with no bullet points are left out. Certifications from the
-// resume details come last. (Grouped skills, a separate feature, would go
+// it. Sections with no bullet points are left out. Certifications, notable
+// achievements and custom sections from the resume details come last. (Grouped skills, a separate feature, would go
 // after them.)
 export function buildResumeContent(
   header: ResumeHeader,
@@ -198,6 +200,15 @@ export function buildResumeContent(
         return { label: c.name, text };
       }),
     });
+
+  const itemLine = (x: DetailItem): LabeledLine => ({
+    label: x.title,
+    text: [x.date && `(${x.date})`, x.description].filter(Boolean).join(" "),
+  });
+  if (details.achievements?.length)
+    sections.push({ title: "Notable Achievements", entries: [], lines: details.achievements.map(itemLine) });
+  for (const c of details.customSections ?? [])
+    if (c.items.length) sections.push({ title: c.heading, entries: [], lines: c.items.map(itemLine) });
 
   return {
     header,

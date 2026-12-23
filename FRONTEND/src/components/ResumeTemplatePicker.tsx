@@ -72,6 +72,14 @@ function sections(
         return { label: c.name, text: [source && `(${source})`, c.description].filter(Boolean).join(" ") };
       }),
     });
+  const itemLine = (x: { title: string; date: string; description: string }): Line => ({
+    label: x.title,
+    text: [x.date && `(${x.date})`, x.description].filter(Boolean).join(" "),
+  });
+  if (details?.achievements?.length)
+    out.push({ title: "Notable Achievements", entries: [], lines: details.achievements.map(itemLine) });
+  for (const c of details?.customSections ?? [])
+    if (c.items.length) out.push({ title: c.heading, entries: [], lines: c.items.map(itemLine) });
   return out;
 }
 
@@ -181,8 +189,8 @@ export const ResumePreview: React.FC<{
         <EntryView key={i} e={e} />
       ))}
     </Section>
-    {sections(blocks, details, entries).map((s) => (
-      <Section key={s.title} title={s.title}>
+    {sections(blocks, details, entries).map((s, i) => (
+      <Section key={`${i}-${s.title}`} title={s.title}>
         {s.entries.map((e, i) => (
           <EntryView key={i} e={e} />
         ))}

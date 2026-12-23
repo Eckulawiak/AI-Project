@@ -12,8 +12,9 @@
 --    employer. For activities, title is the organization and
 --    organization holds the student's role.
 -- 3. New table student_resume_details, one row per student, for what
---    the AI never writes: contact details, education entries and
---    certifications. (Grouped skills and GPA are left for later; see
+--    the AI never writes: contact details, education entries,
+--    certifications, notable achievements (awards, honors,
+--    publications) and custom sections with the student's own heading. (Grouped skills and GPA are left for later; see
 --    the notes below.)
 --
 -- resume_drafts needs no change: its blocks jsonb now also holds
@@ -72,6 +73,8 @@ create index if not exists student_activities_student_idx
 --                    "startDate", "endDate", "honors", "coursework" }]
 --                  (a "gpa" key would go here, after "endDate")
 -- certifications: [{ "name", "issuer", "date", "description" }]
+-- achievements:   [{ "title", "date", "description" }]
+-- custom_sections: [{ "heading", "items": [{ "title", "date", "description" }] }]
 create table if not exists student_resume_details (
   student_id     bigint primary key references student(student_id) on delete cascade,
   phone          varchar(30),
@@ -81,9 +84,16 @@ create table if not exists student_resume_details (
   website_url    varchar(200),
   education      jsonb not null default '[]'::jsonb,
   certifications jsonb not null default '[]'::jsonb,
+  achievements   jsonb not null default '[]'::jsonb,
+  custom_sections jsonb not null default '[]'::jsonb,
   -- grouped skills (a separate feature) would add a skills jsonb column here
   updated_at     timestamptz not null default now()
 );
+
+-- for a database that ran an earlier copy of this file
+alter table student_resume_details
+  add column if not exists achievements    jsonb not null default '[]'::jsonb,
+  add column if not exists custom_sections jsonb not null default '[]'::jsonb;
 
 -- make the API see the new tables and columns right away
 notify pgrst, 'reload schema';
